@@ -1,0 +1,72 @@
+name: agent_implementation_planner
+
+# A human adds the "agent-ready" label to an approved issue. The planner agent (Claude Code in
+# the agent container) reads the repo and returns an implementation plan as text; the scripts
+# below add it to the issue body and label the issue bug/feature + planned.
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: write
+  packages: read
+
+jobs:
+  plan:
+    if: github.event.label.name == 'agent-ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: agent_implementation_planner-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    env:
+      ISSUE: ${{ github.event.issue.number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OUTPUT_FILE: agent_implementation_planner_output.md
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull agent image
+        run: |
+          echo "OUTPUT=$RUNNER_TEMP/$OUTPUT_FILE" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest" >> "$GITHUB_ENV"
+          docker pull "ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest"
+
+      - name: Run planner agent
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          python3 .software_factory/scripts/run_agent.py \
+            --agent implementation_planner \
+            --issue "$ISSUE" \
+            --image "$IMAGE" \
+            --out "$OUTPUT"
+
+      - name: Apply plan to issue
+        run: |
+          python3 .software_factory/scripts/apply_implementation_plan.py \
+            --issue "$ISSUE" \
+            --output "$OUTPUT"
+
+      - name: Keep agent output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent_implementation_planner_output
+          path: ${{ runner.temp }}/agent_implementation_planner_output.md
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Report failure on the issue
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE" --body "The implementation planner failed, so no plan was added. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          To retry, remove the \`agent-ready\` label and add it again."

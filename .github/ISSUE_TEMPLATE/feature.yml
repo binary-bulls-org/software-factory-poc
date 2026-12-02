@@ -1,0 +1,100 @@
+name: Feature
+description: A single, well-scoped feature or enhancement, described so that a planner (human or agent) can turn it into an implementation plan without asking questions.
+title: "feat: "
+labels: ["feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## How to write a good feature issue
+
+        An agent only knows what is written here. If a detail is missing, it will guess, and a wrong guess costs a review round.
+
+        - **One issue = one concern**, small enough for a single pull request.
+        - **Acceptance criteria are the contract.** Each one must be observable and testable. Words like "fast", "better" or "nice" need a number or an example.
+        - **Say what is out of scope.** It is the cheapest way to prevent scope creep.
+        - Describe *what* and *why*. *How* (files, interfaces, tests) is decided later in the implementation plan.
+        - Do not put secrets, tokens or personal data in this issue.
+
+  - type: input
+    id: summary
+    attributes:
+      label: Summary
+      description: One sentence in the form "As a <actor>, I want <capability> so that <value>."
+      placeholder: "As a player, I want to undo my last move so that I can fix a misclick."
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context and motivation
+      description: Why this is needed now, what exists today, and who is affected (2-6 sentences). Link to related code, docs or discussions instead of pasting them.
+      placeholder: |
+        Today the game has no way to take back a move...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Desired behavior
+      description: |
+        The main flow step by step, then edge cases and what the user sees on failure.
+        Cover empty or invalid input and anything that can go wrong.
+      placeholder: |
+        Main flow:
+        1. The user clicks "Undo"
+        2. ...
+
+        Edge cases:
+        - Nothing to undo -> the button is disabled
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: |
+        Numbered, observable, testable statements (one `ACn:` per line).
+        Prefer "Given/When/Then" or "<input> -> <observable result>". Keep each criterion independent and checkable.
+      placeholder: |
+        - AC1:
+        - AC2:
+        - AC3 (error case):
+    validations:
+      required: true
+
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+      description: What this issue must NOT do (adjacent features, refactors, UI polish, new dependencies). Write "none" only if you really mean it.
+      placeholder: |
+        - Redo
+        - Saving the move history between sessions
+    validations:
+      required: true
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Only if relevant, such as performance targets (with numbers), compatibility, security, accessibility or deadlines. Leave empty if none.
+      placeholder: |
+        - Must work in the latest Firefox and Chrome
+
+  - type: textarea
+    id: open_questions
+    attributes:
+      label: Open questions and assumptions
+      description: Anything that is undecided, and any assumption you made because it was not clear. Leave empty if none.
+      placeholder: |
+        - Assumed the undo history is cleared when a new game starts
+
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Designs, screenshots, API docs, similar existing code (`path/to/file.py:42`), prior art. Leave empty if none.

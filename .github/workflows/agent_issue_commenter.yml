@@ -1,0 +1,59 @@
+name: agent_issue_commenter
+
+# When an issue is opened, the issue commenter agent (Claude Code in the agent container, or
+# Hermes on OpenRouter when the CLAUDE_CODE_OAUTH_TOKEN secret is not set) writes a short
+# first comment as text; this workflow posts it on the issue.
+#
+# Needs: the agent image (built by agent-image.yml) and either the secret CLAUDE_CODE_OAUTH_TOKEN,
+# or the secret OPENROUTER_API_KEY plus the repo variable HERMES_MODEL (an OpenRouter model id).
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+  packages: read
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ISSUE: ${{ github.event.issue.number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OUTPUT_FILE: agent_issue_commenter_output.md
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull agent image
+        run: |
+          echo "OUTPUT=$RUNNER_TEMP/$OUTPUT_FILE" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest" >> "$GITHUB_ENV"
+          docker pull "ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest"
+
+      - name: Run issue commenter agent
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HERMES_MODEL: ${{ vars.HERMES_MODEL }}
+        run: |
+          python3 .software_factory/scripts/run_agent.py \
+            --agent issue_commenter \
+            --issue "$ISSUE" \
+            --image "$IMAGE" \
+            --out "$OUTPUT"
+
+      - name: Post comment
+        run: gh issue comment "$ISSUE" --body-file "$OUTPUT"
+
+      - name: Report failure on the issue
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE" --body "The issue commenter agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

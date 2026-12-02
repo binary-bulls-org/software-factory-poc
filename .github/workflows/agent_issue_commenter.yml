@@ -1,14 +1,55 @@
 name: agent_issue_commenter
 
-# When an issue is opened, the issue commenter agent (Claude Code in the agent container, or
-# Hermes on OpenRouter when the CLAUDE_CODE_OAUTH_TOKEN secret is not set) writes a short
-# first comment as text; this workflow posts it on the issue.
+# Reusable workflow: the issue commenter agent writes a short first comment on an issue in the
+# CALLING repository. It runs Claude Code when the caller passes CLAUDE_CODE_OAUTH_TOKEN,
+# otherwise Hermes on OpenRouter (OPENROUTER_API_KEY + the hermes_model input).
 #
-# Needs: the agent image (built by agent-image.yml) and either the secret CLAUDE_CODE_OAUTH_TOKEN,
-# or the secret OPENROUTER_API_KEY plus the repo variable HERMES_MODEL (an OpenRouter model id).
+# Call it from any repository (secrets and variables are defined in that repository):
+#
+#   on:
+#     issues:
+#       types: [opened]
+#   jobs:
+#     comment:
+#       permissions:
+#         contents: read
+#         issues: write
+#         packages: read
+#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_issue_commenter.yml@main
+#       with:
+#         issue_number: ${{ github.event.issue.number }}
+#         hermes_model: ${{ vars.HERMES_MODEL }}
+#       secrets: inherit
+#
+# The agent image must be pullable by the caller: make the GHCR package public, or give the
+# calling repository access in the package's "Manage Actions access" settings.
 on:
-  issues:
-    types: [opened]
+  workflow_call:
+    inputs:
+      issue_number:
+        description: "The issue number to comment on"
+        required: true
+        type: number
+      agent_image:
+        description: "The Docker image for the agent"
+        required: false
+        type: string
+        default: ghcr.io/binary-bulls-org/software-factory-poc/agent:latest
+      hermes_model:
+        description: "The OpenRouter model ID for Hermes, e.g. nvidia/nemotron-3.5-lightning:free"
+        required: false
+        type: string
+        default: ""
+      factory_ref:
+        description: "Branch, tag or SHA of software-factory-poc to take the scripts and prompts from"
+        required: false
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -20,11 +61,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      ISSUE: ${{ github.event.issue.number }}
+      ISSUE: ${{ inputs.issue_number }}
+      IMAGE: ${{ inputs.agent_image }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      OUTPUT_FILE: agent_issue_commenter_output.md
+      GH_REPO: ${{ github.repository }}  # the calling repository: gh reads and comments there
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the calling repository (the agent reads it)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: Check out the factory (scripts and prompts)
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
 
       - uses: docker/login-action@v3
         with:
@@ -34,20 +86,20 @@ jobs:
 
       - name: Pull agent image
         run: |
-          echo "OUTPUT=$RUNNER_TEMP/$OUTPUT_FILE" >> "$GITHUB_ENV"
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest" >> "$GITHUB_ENV"
-          docker pull "ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest"
+          echo "OUTPUT=$RUNNER_TEMP/agent_issue_commenter_output.md" >> "$GITHUB_ENV"
+          docker pull "$IMAGE"
 
       - name: Run issue commenter agent
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          HERMES_MODEL: ${{ vars.HERMES_MODEL }}
+          HERMES_MODEL: ${{ inputs.hermes_model }}
         run: |
-          python3 .software_factory/scripts/run_agent.py \
+          python3 factory/.software_factory/scripts/run_agent.py \
             --agent issue_commenter \
             --issue "$ISSUE" \
             --image "$IMAGE" \
+            --workspace repo \
             --out "$OUTPUT"
 
       - name: Post comment

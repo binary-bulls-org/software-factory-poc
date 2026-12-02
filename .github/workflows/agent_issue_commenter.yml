@@ -7,8 +7,27 @@ name: agent_issue_commenter
 # Needs: the agent image (built by agent-image.yml) and either the secret CLAUDE_CODE_OAUTH_TOKEN,
 # or the secret OPENROUTER_API_KEY plus the repo variable HERMES_MODEL (an OpenRouter model id).
 on:
-  issues:
-    types: [opened]
+  workflow_call:
+    inputs:
+      issue_number:
+        description: "The issue number to comment on"
+        required: true
+        type: number
+      agent_image:
+        description: "The Docker image for the agent"
+        required: false
+        type: string
+        default: ""
+      hermes_model:
+        description: "The OpenRouter model ID for Hermes"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
 
 permissions:
   contents: read

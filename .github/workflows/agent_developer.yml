@@ -1,0 +1,123 @@
+name: agent_developer
+
+# Reusable workflow: the developer agent implements an issue of the CALLING repository on the branch
+# agent/issue-<n>, pushes it and opens a pull request. It gets this job's GITHUB_TOKEN (contents,
+# issues and pull-requests: write, this repository only, expires with the job). Claude Code runs
+# when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
+#
+# Call it only from a maintainer action (a label), never on every new issue: the agent holds a
+# write token, and the issue text is written by whoever opened the issue.
+#
+#   on:
+#     issues:
+#       types: [labeled]
+#   jobs:
+#     develop:
+#       if: github.event.label.name == 'agent-ready'
+#       permissions:
+#         contents: write
+#         issues: write
+#         pull-requests: write
+#         packages: read
+#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_developer.yml@main
+#       with:
+#         issue_number: ${{ github.event.issue.number }}
+#         hermes_model: ${{ vars.HERMES_MODEL }}
+#       secrets: inherit
+#
+# Protect the default branch (require a pull request) so the agent can only push its own branches.
+# Pull requests opened with GITHUB_TOKEN do not start other workflows (e.g. CI) by themselves.
+on:
+  workflow_call:
+    inputs:
+      issue_number:
+        description: "The issue number to implement"
+        required: true
+        type: number
+      agent_image:
+        description: "The Docker image for the agent"
+        required: false
+        type: string
+        default: ghcr.io/binary-bulls-org/software-factory-poc/agent:latest
+      hermes_model:
+        description: "The OpenRouter model ID for Hermes, e.g. nvidia/nemotron-3.5-lightning:free"
+        required: false
+        type: string
+        default: ""
+      factory_ref:
+        description: "Branch, tag or SHA of software-factory-poc to take the scripts and prompts from"
+        required: false
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  packages: read
+
+jobs:
+  develop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: agent_developer-${{ github.repository }}-${{ inputs.issue_number }}
+      cancel-in-progress: false
+    env:
+      ISSUE: ${{ inputs.issue_number }}
+      IMAGE: ${{ inputs.agent_image }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}  # the calling repository
+    steps:
+      - name: Check out the calling repository (the agent works in it)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          persist-credentials: false  # the agent gets the token through gh, not .git/config
+
+      - name: Check out the factory (scripts and prompts)
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull agent image
+        run: |
+          echo "OUTPUT=$RUNNER_TEMP/agent_developer_output.md" >> "$GITHUB_ENV"
+          docker pull "$IMAGE"
+
+      - name: Run developer agent
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HERMES_MODEL: ${{ inputs.hermes_model }}
+        run: |
+          python3 factory/.software_factory/scripts/run_agent.py \
+            --agent developer \
+            --issue "$ISSUE" \
+            --image "$IMAGE" \
+            --workspace repo \
+            --out "$OUTPUT"
+
+      - name: Post summary
+        run: gh issue comment "$ISSUE" --body-file "$OUTPUT"
+
+      - name: Report failure on the issue
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE" --body "The developer agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          To retry, remove the \`agent-ready\` label and add it again."

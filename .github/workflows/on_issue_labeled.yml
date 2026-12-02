@@ -1,0 +1,21 @@
+name: on_issue_labeled
+
+# A maintainer adds the "agent-ready" label: the developer agent implements the issue and opens a PR.
+# Only people with triage or write access can add labels, so strangers cannot start it.
+on:
+  issues:
+    types: [labeled]
+
+jobs:
+  develop:
+    if: github.event.label.name == 'agent-ready'
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      packages: read
+    uses: ./.github/workflows/agent_developer.yml
+    with:
+      issue_number: ${{ github.event.issue.number }}
+      hermes_model: ${{ vars.HERMES_MODEL }}
+    secrets: inherit

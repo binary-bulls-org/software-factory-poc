@@ -17,6 +17,7 @@
       "Bash(gh issue comment:*)",
       "Bash(gh pr create:*)",
       "Bash(gh pr view:*)",
+      "Bash(gh pr diff:*)",
       "Bash(ls:*)",
       "Bash(rg:*)",
       "Bash(grep:*)"

@@ -1,0 +1,151 @@
+name: agent_reviewer
+
+# Reusable workflow: the reviewer agent reviews a pull request of the CALLING repository against
+# the issue it implements, and the review is posted as a pull request review comment. Claude Code
+# runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
+#
+# The agent runs in a job whose token is read-only (it can read the pull request, the issue and
+# their comments with gh); a separate job posts the review and removes the "ready-for-review" label.
+#
+#   on:
+#     pull_request:
+#       types: [labeled]
+#   jobs:
+#     review:
+#       if: github.event.label.name == 'ready-for-review'
+#       permissions:
+#         contents: read
+#         issues: read
+#         pull-requests: write
+#         packages: read
+#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_reviewer.yml@main
+#       with:
+#         pr_number: ${{ github.event.pull_request.number }}
+#         hermes_model: ${{ vars.HERMES_MODEL }}
+#       secrets: inherit
+#
+# Labels added with GITHUB_TOKEN do not start workflows, so agent_developer.yml calls this workflow
+# itself after it opens a draft.
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: "The pull request number to review"
+        required: true
+        type: number
+      agent_image:
+        description: "The Docker image for the agent"
+        required: false
+        type: string
+        default: ghcr.io/binary-bulls-org/software-factory-poc/agent:latest
+      hermes_model:
+        description: "The OpenRouter model ID for Hermes, e.g. nvidia/nemotron-3.5-lightning:free"
+        required: false
+        type: string
+        default: ""
+      factory_ref:
+        description: "Branch, tag or SHA of software-factory-poc to take the scripts and prompts from"
+        required: false
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+  packages: read
+
+env:
+  PR: ${{ inputs.pr_number }}
+  GH_REPO: ${{ github.repository }}  # the calling repository
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:  # read-only: this token is handed to the agent
+      contents: read
+      issues: read
+      pull-requests: read
+      packages: read
+    env:
+      IMAGE: ${{ inputs.agent_image }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out the pull request (the agent reads it)
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ inputs.pr_number }}/head
+          path: repo
+          persist-credentials: false
+
+      - name: Check out the factory (scripts and prompts)
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull agent image
+        run: docker pull "$IMAGE"
+
+      - name: Run reviewer agent
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HERMES_MODEL: ${{ inputs.hermes_model }}
+        run: |
+          python3 factory/.software_factory/scripts/run_agent.py \
+            --agent reviewer \
+            --pr "$PR" \
+            --image "$IMAGE" \
+            --workspace repo \
+            --out "$RUNNER_TEMP/agent_reviewer_output.md"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent_reviewer_output
+          path: ${{ runner.temp }}/agent_reviewer_output.md
+          retention-days: 14
+
+  post:
+    needs: review
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        if: needs.review.result == 'success'
+        with:
+          name: agent_reviewer_output
+
+      - name: Post review
+        if: needs.review.result == 'success'
+        run: gh pr review "$PR" --comment --body-file agent_reviewer_output.md
+
+      - name: Report failure on the pull request
+        if: needs.review.result != 'success' || failure()
+        run: |
+          gh pr comment "$PR" --body "The reviewer agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          To retry, remove the \`ready-for-review\` label and add it again."
+
+      - name: Remove the ready-for-review label (adding it again starts a new review)
+        if: always()
+        run: gh pr edit "$PR" --remove-label ready-for-review || true

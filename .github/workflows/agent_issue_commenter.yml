@@ -54,8 +54,12 @@ jobs:
       - name: Pull agent image
         run: |
           echo "OUTPUT=$RUNNER_TEMP/$OUTPUT_FILE" >> "$GITHUB_ENV"
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest" >> "$GITHUB_ENV"
-          docker pull "ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest"
+          IMAGE="${{ inputs.agent_image }}"
+          if [ -z "$IMAGE" ]; then
+            IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/agent:latest"
+          fi
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker pull "$IMAGE"
 
       - name: Run issue commenter agent
         env:

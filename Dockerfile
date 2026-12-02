@@ -47,6 +47,9 @@ RUN git config --system --add safe.directory '*'
 # Permission rules for headless runs (managed settings: highest precedence, the agent cannot override them).
 COPY docker/managed-settings.json /etc/claude-code/managed-settings.json
 
+# Gives gh and git the GitHub token for agents that may use GitHub (see run_agent.py).
+COPY --chmod=755 docker/with-github-auth.sh /usr/local/bin/with-github-auth
+
 USER agent
 WORKDIR /workspace
 

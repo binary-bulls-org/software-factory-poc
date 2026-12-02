@@ -8,10 +8,13 @@ Backend, chosen by which secret is set:
 The agent gets:
 - its system prompt: .software_factory/agents/system_prompts/agent_<name>.md
 - the GitHub issue (title + body) as the user message
-- the repository mounted read-only at /workspace
-- only the tools listed in AGENT_TOOLS for that backend
+- the repository at /workspace
+- only the tools listed in AGENTS for that backend
 
-It gets no GitHub token, so it can only return text. Other scripts act on that text.
+Agents without "github" get the repository read-only and no GitHub token, so they can only return
+text; other scripts act on that text. Agents with "github" get the repository writable, a shell, and
+this process's GH_TOKEN for gh and git (see docker/with-github-auth.sh), so they can read and write
+issues and pull requests and push branches, within the token's permissions.
 
 Needs: docker, gh (with GH_TOKEN), and one of the secrets above in the environment.
 """
@@ -28,11 +31,28 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROMPTS_DIR = REPO_ROOT / ".software_factory" / "agents" / "system_prompts"
 
-# Tools each agent may use, per backend. Anything not listed is unavailable.
-# Claude: built-in tool names. Hermes: toolset names ("file" can also write, but /workspace is
-# mounted read-only, and leaving out "terminal" means no shell).
-AGENT_TOOLS = {
-    "issue_commenter": {"claude": "Read,Grep,Glob", "hermes": "file"},
+# Per agent: the tools it may use per backend (anything not listed is unavailable), and whether it
+# may use GitHub. Claude: built-in tool names; its shell commands are further limited by
+# docker/managed-settings.json. Hermes: toolset names ("file" can also write, so read-only agents
+# rely on the read-only mount; "terminal" is the shell). Hermes has no command allowlist, so
+# protect the default branch with branch protection.
+AGENTS = {
+    "issue_commenter": {
+        "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
+        "github": False,
+    },
+    "developer": {
+        "tools": {"claude": "Read,Grep,Glob,Edit,Write,Bash", "hermes": "file,terminal"},
+        "github": True,
+    },
+}
+
+# Commits made by agents.
+GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "github-actions[bot]",
+    "GIT_AUTHOR_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "github-actions[bot]",
+    "GIT_COMMITTER_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
 }
 
 TIMEOUT_SECONDS = 15 * 60
@@ -68,7 +88,7 @@ def choose_backend() -> tuple[str, str, str]:
     fail("neither CLAUDE_CODE_OAUTH_TOKEN nor OPENROUTER_API_KEY is set")
 
 
-def agent_command(backend: str, system_prompt: str, tools: str) -> list[str]:
+def agent_command(backend: str, system_prompt: str, tools: str, github: bool) -> list[str]:
     """The command run inside the container."""
     if backend == "claude":
         return [
@@ -82,12 +102,15 @@ def agent_command(backend: str, system_prompt: str, tools: str) -> list[str]:
         fail("OPENROUTER_API_KEY is set but HERMES_MODEL is not (e.g. a ':free' model id from openrouter.ai/models)")
     # Hermes has no system-prompt flag: the prompt goes in front of the user message (see run_agent).
     # --query-file - reads it from stdin; --oneshot -Q answers once and prints only the answer.
+    # --yolo: nobody is there to approve shell commands; the container, the token's permissions and
+    # branch protection are the limits.
     return [
         "hermes", "chat",
         "--query-file", "-", "--oneshot", "--quiet",
         "--toolsets", tools,
         "--provider", "openrouter",
         "--model", model,
+        *(["--yolo"] if github else []),
     ]
 
 
@@ -95,23 +118,42 @@ def run_agent(name: str, user_message: str, image: str, workspace: Path) -> str:
     prompt_file = PROMPTS_DIR / f"agent_{name}.md"
     if not prompt_file.is_file():
         fail(f"no system prompt at {prompt_file}")
-    if name not in AGENT_TOOLS:
-        fail(f"no tool list configured for agent '{name}'")
+    if name not in AGENTS:
+        fail(f"agent '{name}' is not configured in AGENTS")
+    agent = AGENTS[name]
     backend, secret_var, secret = choose_backend()
+    secrets = {secret_var: secret}
     system_prompt = prompt_file.read_text(encoding="utf-8")
 
     stdin = user_message
     if backend == "hermes":
         stdin = f"{system_prompt}\n\n---\n\n{user_message}"
 
+    env_args = ["-e", secret_var]  # values come from this process's environment
+    mount = f"{workspace}:/workspace:ro"
+    wrapper: list[str] = []
+    if agent["github"]:
+        gh_token = os.environ.get("GH_TOKEN", "").strip()
+        if not gh_token:
+            fail(f"agent '{name}' uses GitHub but GH_TOKEN is not set")
+        secrets["GH_TOKEN"] = gh_token
+        env_args += ["-e", "GH_TOKEN"]
+        if os.environ.get("GH_REPO"):
+            env_args += ["-e", "GH_REPO"]
+        for key, value in GIT_IDENTITY.items():
+            env_args += ["-e", f"{key}={value}"]
+        mount = f"{workspace}:/workspace"
+        wrapper = ["with-github-auth"]
+
     cmd = [
         "docker", "run", "--rm", "-i",
         "--init",  # reap child processes (Hermes warns when it runs as PID 1)
-        "-v", f"{workspace}:/workspace:ro",
+        "-v", mount,
         "-w", "/workspace",
-        "-e", secret_var,  # value comes from this process's environment
+        *env_args,
         image,
-        *agent_command(backend, system_prompt, AGENT_TOOLS[name][backend]),
+        *wrapper,
+        *agent_command(backend, system_prompt, agent["tools"][backend], agent["github"]),
     ]
     print(f"run_agent: running {name} with {backend}", file=sys.stderr)
     try:
@@ -126,9 +168,10 @@ def run_agent(name: str, user_message: str, image: str, workspace: Path) -> str:
     output = result.stdout.strip()
     if not output:
         fail("agent returned no output")
-    # Never publish output that contains the secret (e.g. after a prompt injection).
-    if secret in output:
-        fail(f"agent output contains {secret_var}; refusing to use it")
+    # Never publish output that contains a secret (e.g. after a prompt injection).
+    for var, value in secrets.items():
+        if value in output:
+            fail(f"agent output contains {var}; refusing to use it")
     return output
 
 

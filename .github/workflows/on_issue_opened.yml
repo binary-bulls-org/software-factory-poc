@@ -1,0 +1,18 @@
+name: on_issue_opened
+
+# This repository uses its own reusable agent workflows, the same way other repositories do.
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  comment:
+    permissions:
+      contents: read
+      issues: write
+      packages: read
+    uses: ./.github/workflows/agent_issue_commenter.yml
+    with:
+      issue_number: ${{ github.event.issue.number }}
+      hermes_model: ${{ vars.HERMES_MODEL }}
+    secrets: inherit

@@ -1,9 +1,10 @@
 name: agent_developer
 
 # Reusable workflow: the developer agent implements an issue of the CALLING repository on the branch
-# agent/issue-<n>, pushes it and opens a pull request. It gets this job's GITHUB_TOKEN (contents,
-# issues and pull-requests: write, this repository only, expires with the job). Claude Code runs
-# when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
+# agent/issue-<n>, pushes it and opens a draft pull request labelled "ready-for-review"; then the
+# reviewer agent (agent_reviewer.yml) reviews that draft. The developer gets this job's GITHUB_TOKEN
+# (contents, issues and pull-requests: write, this repository only, expires with the job). Claude
+# Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
 #
 # Call it only from a maintainer action (a label), never on every new issue: the agent holds a
 # write token, and the issue text is written by whoever opened the issue.
@@ -26,7 +27,8 @@ name: agent_developer
 #       secrets: inherit
 #
 # Protect the default branch (require a pull request) so the agent can only push its own branches.
-# Pull requests opened with GITHUB_TOKEN do not start other workflows (e.g. CI) by themselves.
+# Pull requests and labels created with GITHUB_TOKEN do not start other workflows (e.g. CI, or
+# on_pr_labeled.yml), which is why the review job below calls the reviewer directly.
 on:
   workflow_call:
     inputs:
@@ -65,6 +67,8 @@ jobs:
   develop:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      pr_number: ${{ steps.draft.outputs.pr_number }}
     concurrency:
       group: agent_developer-${{ github.repository }}-${{ inputs.issue_number }}
       cancel-in-progress: false
@@ -99,6 +103,11 @@ jobs:
           echo "OUTPUT=$RUNNER_TEMP/agent_developer_output.md" >> "$GITHUB_ENV"
           docker pull "$IMAGE"
 
+      - name: Make sure the ready-for-review label exists
+        run: |
+          gh label create ready-for-review --color 0e8a16 \
+            --description "Starts the reviewer agent" 2>/dev/null || true
+
       - name: Run developer agent
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -115,9 +124,33 @@ jobs:
       - name: Post summary
         run: gh issue comment "$ISSUE" --body-file "$OUTPUT"
 
+      - name: Find the draft pull request for review
+        id: draft
+        run: |
+          pr=$(gh pr list --head "agent/issue-$ISSUE" --state open --json number,labels \
+            --jq '[.[] | select(any(.labels[]; .name == "ready-for-review"))][0].number // empty')
+          echo "pr_number=$pr" >> "$GITHUB_OUTPUT"
+          echo "Pull request for review: ${pr:-none}"
+
       - name: Report failure on the issue
         if: failure()
         run: |
           gh issue comment "$ISSUE" --body "The developer agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
           To retry, remove the \`agent-ready\` label and add it again."
+
+  review:
+    needs: develop
+    if: needs.develop.outputs.pr_number != ''
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+      packages: read
+    uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_reviewer.yml@main
+    with:
+      pr_number: ${{ fromJSON(needs.develop.outputs.pr_number) }}
+      agent_image: ${{ inputs.agent_image }}
+      hermes_model: ${{ inputs.hermes_model }}
+      factory_ref: ${{ inputs.factory_ref }}
+    secrets: inherit

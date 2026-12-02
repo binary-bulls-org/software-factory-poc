@@ -7,14 +7,14 @@ Backend, chosen by which secret is set:
 
 The agent gets:
 - its system prompt: .software_factory/agents/system_prompts/agent_<name>.md
-- the GitHub issue (title + body) as the user message
-- the repository at /workspace
+- the GitHub issue or pull request (title + body) as the user message
+- the repository at /workspace, writable only for agents with "writable"
 - only the tools listed in AGENTS for that backend
 
-Agents without "github" get the repository read-only and no GitHub token, so they can only return
-text; other scripts act on that text. Agents with "github" get the repository writable, a shell, and
-this process's GH_TOKEN for gh and git (see docker/with-github-auth.sh), so they can read and write
-issues and pull requests and push branches, within the token's permissions.
+Agents without "github" get no GitHub token, so they can only return text; other scripts act on
+that text. Agents with "github" get a shell and this process's GH_TOKEN for gh and git (see
+docker/with-github-auth.sh). What they can do on GitHub is limited by the token's permissions,
+which the workflow sets (e.g. read-only for the reviewer).
 
 Needs: docker, gh (with GH_TOKEN), and one of the secrets above in the environment.
 """
@@ -40,10 +40,17 @@ AGENTS = {
     "issue_commenter": {
         "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
         "github": False,
+        "writable": False,
     },
     "developer": {
         "tools": {"claude": "Read,Grep,Glob,Edit,Write,Bash", "hermes": "file,terminal"},
         "github": True,
+        "writable": True,
+    },
+    "reviewer": {
+        "tools": {"claude": "Read,Grep,Glob,Bash", "hermes": "file,terminal"},
+        "github": True,
+        "writable": False,
     },
 }
 
@@ -74,9 +81,29 @@ def fetch_issue(number: int) -> dict:
     return json.loads(result.stdout)
 
 
+def fetch_pr(number: int) -> dict:
+    result = subprocess.run(
+        ["gh", "pr", "view", str(number), "--json", "number,title,body,headRefName,baseRefName,isDraft"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        fail(f"could not read pull request #{number}: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
 def build_user_message(issue: dict) -> str:
     body = (issue.get("body") or "").strip() or "(empty)"
     return f"GitHub issue #{issue['number']}\n\nTITLE: {issue['title']}\n\nBODY:\n{body}\n"
+
+
+def build_pr_message(pr: dict) -> str:
+    body = (pr.get("body") or "").strip() or "(empty)"
+    draft = " (draft)" if pr.get("isDraft") else ""
+    return (
+        f"GitHub pull request #{pr['number']}{draft}\n\nTITLE: {pr['title']}\n\n"
+        f"BRANCH: {pr['headRefName']} -> {pr['baseRefName']}\n\nBODY:\n{body}\n"
+    )
 
 
 def choose_backend() -> tuple[str, str, str]:
@@ -142,8 +169,9 @@ def run_agent(name: str, user_message: str, image: str, workspace: Path) -> str:
             env_args += ["-e", "GH_REPO"]
         for key, value in GIT_IDENTITY.items():
             env_args += ["-e", f"{key}={value}"]
-        mount = f"{workspace}:/workspace"
         wrapper = ["with-github-auth"]
+    if agent["writable"]:
+        mount = f"{workspace}:/workspace"
 
     cmd = [
         "docker", "run", "--rm", "-i",
@@ -178,16 +206,21 @@ def run_agent(name: str, user_message: str, image: str, workspace: Path) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--agent", required=True, help="agent name, e.g. issue_commenter")
-    parser.add_argument("--issue", required=True, type=int, help="issue number")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--issue", type=int, help="issue number")
+    target.add_argument("--pr", type=int, help="pull request number")
     parser.add_argument("--image", required=True, help="agent image, e.g. ghcr.io/owner/repo/agent:latest")
     parser.add_argument("--out", required=True, type=Path, help="file to write the agent output to")
     parser.add_argument("--workspace", type=Path, default=REPO_ROOT, help="repo checkout to mount (default: this repo)")
     args = parser.parse_args()
 
-    issue = fetch_issue(args.issue)
-    output = run_agent(args.agent, build_user_message(issue), args.image, args.workspace.resolve())
+    if args.pr is not None:
+        message, what = build_pr_message(fetch_pr(args.pr)), f"pull request #{args.pr}"
+    else:
+        message, what = build_user_message(fetch_issue(args.issue)), f"issue #{args.issue}"
+    output = run_agent(args.agent, message, args.image, args.workspace.resolve())
     args.out.write_text(output + "\n", encoding="utf-8")
-    print(f"run_agent: {args.agent} finished for issue #{args.issue}, output in {args.out}")
+    print(f"run_agent: {args.agent} finished for {what}, output in {args.out}")
 
 
 if __name__ == "__main__":

@@ -53,6 +53,11 @@ AGENTS = {
         "github": True,
         "writable": False,
     },
+    "spec_planner": {
+        "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
+        "github": False,
+        "writable": False,
+    },
     "implementation_planner": {
         "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
         "github": False,

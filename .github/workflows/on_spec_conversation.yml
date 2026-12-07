@@ -1,0 +1,39 @@
+name: on_spec_conversation
+
+# Step 0 of the factory: the spec planner agent talks an idea through with a person in an issue.
+#   - the `spec` label is added to an issue  -> the spec planner posts its first reply
+#   - a person comments on an issue labelled `spec` -> the spec planner answers
+# Only comments from people with write access count, and never the spec planner's own comments.
+# Once a person approves the issue with `agent-ready`, the conversation is over: the implementation
+# agents take it from there, and comments on the issue (e.g. feedback on the plan) are for them.
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+jobs:
+  plan:
+    if: >-
+      (github.event_name == 'issues'
+        && github.event.label.name == 'spec')
+      || (github.event_name == 'issue_comment'
+        && !github.event.issue.pull_request
+        && github.event.comment.user.type != 'Bot'
+        && contains(github.event.issue.labels.*.name, 'spec')
+        && !contains(github.event.issue.labels.*.name, 'agent-ready')
+        && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    # One spec planner run per issue at a time, so replies do not race. On the job (not the
+    # workflow) so unrelated events on the same issue, e.g. other labels, never take its place in the queue.
+    concurrency:
+      group: spec-planner-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      packages: read
+    uses: ./.github/workflows/agent_spec_planner.yml
+    with:
+      issue_number: ${{ github.event.issue.number }}
+      hermes_model: ${{ vars.HERMES_MODEL }}
+    secrets: inherit

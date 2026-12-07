@@ -1,0 +1,254 @@
+name: agent_test_writer
+
+# Reusable workflow: the test writer agent writes tests for an issue of the CALLING repository from
+# the implementation plan the planner agent posted on it (agent_planner.yml), commits them on the
+# branch agent/issue-<n> and pushes it. Then a comment on the issue says which tests were written,
+# where they are (branch, commit, changed files) and how to run them, and the issue gets the
+# "implementer-ready" label: the issue has a plan and tests and is ready for implementation.
+# Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
+#
+# The agent runs in a job whose token can push but not comment or label; a separate job posts the
+# report. The push is rejected (the workflow fails) when it changes files outside test_paths.
+#
+#   jobs:
+#     plan:
+#       ...  # agent_planner.yml
+#     tests:
+#       needs: plan
+#       if: needs.plan.outputs.ready == 'true'
+#       permissions:
+#         contents: write
+#         issues: write
+#         packages: read
+#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_test_writer.yml@main
+#       with:
+#         issue_number: ${{ github.event.issue.number }}
+#         test_paths: tests/
+#         hermes_model: ${{ vars.HERMES_MODEL }}
+#       secrets: inherit
+#
+# agent_plan_and_tests.yml already chains planner -> test writer; use that instead of wiring the
+# jobs yourself unless you need a different order.
+# Protect the default branch (require a pull request) so the agent can only push its own branches.
+on:
+  workflow_call:
+    inputs:
+      issue_number:
+        description: "The issue number to write tests for"
+        required: true
+        type: number
+      test_paths:
+        description: "Space-separated path prefixes the agent may change, e.g. 'tests/' or 'tests/ src/test/'"
+        required: false
+        type: string
+        default: tests/
+      agent_image:
+        description: "The Docker image for the agent"
+        required: false
+        type: string
+        default: ghcr.io/binary-bulls-org/software-factory-poc/agent:latest
+      hermes_model:
+        description: "The OpenRouter model ID for Hermes, e.g. nvidia/nemotron-3.5-lightning:free"
+        required: false
+        type: string
+        default: ""
+      factory_ref:
+        description: "Branch, tag or SHA of software-factory-poc to take the scripts and prompts from"
+        required: false
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+    outputs:
+      written:
+        description: "'true' when tests were pushed to agent/issue-<n>, 'false' when the agent stopped"
+        value: ${{ jobs.write.outputs.written }}
+
+permissions:
+  contents: write
+  issues: write
+  packages: read
+
+env:
+  ISSUE: ${{ inputs.issue_number }}
+  BRANCH: agent/issue-${{ inputs.issue_number }}
+  GH_REPO: ${{ github.repository }}  # the calling repository
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:  # this token is handed to the agent: it can push, but not comment or label
+      contents: write
+      issues: read
+      packages: read
+    outputs:
+      written: ${{ steps.status.outputs.written }}
+    concurrency:
+      group: agent_test_writer-${{ github.repository }}-${{ inputs.issue_number }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ${{ inputs.agent_image }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TEST_PATHS: ${{ inputs.test_paths }}
+    steps:
+      - name: Find the issue branch (a re-run continues on it)
+        id: branch
+        run: |
+          if gh api "repos/$GH_REPO/branches/$BRANCH" --silent 2>/dev/null; then
+            echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
+            echo "Continuing on the existing branch $BRANCH"
+          else
+            echo "ref=" >> "$GITHUB_OUTPUT"
+            echo "$BRANCH does not exist yet: starting from the default branch"
+          fi
+
+      - name: Check out the calling repository (the agent works in it)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.branch.outputs.ref }}
+          path: repo
+          persist-credentials: false  # the agent gets the token through gh, not .git/config
+
+      - name: Check out the factory (scripts and prompts)
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull agent image
+        run: |
+          echo "OUTPUT=$RUNNER_TEMP/out/agent_test_writer_output.md" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/out"
+          git -C repo rev-parse HEAD > "$RUNNER_TEMP/out/start_sha"
+          docker pull "$IMAGE"
+
+      - name: Run test writer agent
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HERMES_MODEL: ${{ inputs.hermes_model }}
+        run: |
+          python3 factory/.software_factory/scripts/run_agent.py \
+            --agent test_writer \
+            --issue "$ISSUE" \
+            --with-comments \
+            --image "$IMAGE" \
+            --workspace repo \
+            --out "$OUTPUT"
+
+      - name: Read the report status
+        id: status
+        run: |
+          status=$(grep -m1 -oiE '^\*\*Status:\*\*[[:space:]]*(tests-written|blocked)' "$OUTPUT" \
+            | sed -E 's/.*\*\*[[:space:]]*//' | tr '[:upper:]' '[:lower:]' || true)
+          case "$status" in
+            tests-written) echo "written=true" >> "$GITHUB_OUTPUT" ;;
+            blocked) echo "written=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "The agent output has no '**Status:** tests-written' or '**Status:** blocked' line."; exit 1 ;;
+          esac
+          echo "$status" > "$RUNNER_TEMP/out/status"
+          echo "Report status: $status"
+
+      - name: Check the pushed tests (only test_paths may change)
+        if: steps.status.outputs.written == 'true'
+        run: |
+          start=$(cat "$RUNNER_TEMP/out/start_sha")
+          head=$(gh api "repos/$GH_REPO/branches/$BRANCH" --jq .commit.sha) || {
+            echo "The agent reported tests but $BRANCH was not pushed."; exit 1; }
+          if [ "$head" = "$start" ]; then
+            echo "The agent reported tests but pushed no new commit to $BRANCH."; exit 1
+          fi
+          gh api "repos/$GH_REPO/compare/$start...$head" --jq '.files[].filename' > "$RUNNER_TEMP/out/files"
+          outside=""
+          while read -r file; do
+            allowed=""
+            for prefix in $TEST_PATHS; do
+              case "$file" in "$prefix"*) allowed=1 ;; esac
+            done
+            [ -n "$allowed" ] || outside="$outside $file"
+          done < "$RUNNER_TEMP/out/files"
+          if [ -n "$outside" ]; then
+            echo "The agent changed files outside '$TEST_PATHS':$outside"
+            echo "$outside" > "$RUNNER_TEMP/out/outside"
+            exit 1
+          fi
+          echo "$head" > "$RUNNER_TEMP/out/head_sha"
+          echo "Pushed $BRANCH at $head:"; cat "$RUNNER_TEMP/out/files"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent_test_writer_output
+          path: ${{ runner.temp }}/out/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  post:
+    needs: write
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      URL: ${{ github.server_url }}/${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/download-artifact@v4
+        if: needs.write.result == 'success'
+        with:
+          name: agent_test_writer_output
+          path: out
+
+      - name: Post the test report and label the issue implementer-ready
+        if: needs.write.result == 'success' && needs.write.outputs.written == 'true'
+        run: |
+          start=$(cat out/start_sha); head=$(cat out/head_sha)
+          {
+            echo "## Tests written"
+            echo
+            echo "_Written by the test writer agent from the implementation plan above._"
+            echo
+            echo "- **Branch:** [\`$BRANCH\`]($URL/tree/$BRANCH), commit [\`${head:0:7}\`]($URL/commit/$head)"
+            echo "- **Changes:** [${start:0:7}...${head:0:7}]($URL/compare/$start...$head)"
+            echo "- **Files:**"
+            sed 's/.*/  - `&`/' out/files
+            echo
+            cat out/agent_test_writer_output.md
+          } > comment.md
+          gh label create implementer-ready --color 0e8a16 \
+            --description "The issue has a plan and tests and is ready for implementation" 2>/dev/null || true
+          gh issue comment "$ISSUE" --body-file comment.md
+          gh issue edit "$ISSUE" --add-label implementer-ready
+
+      - name: Post why the agent stopped
+        if: needs.write.result == 'success' && needs.write.outputs.written == 'false'
+        run: |
+          {
+            echo "## Tests not written"
+            echo
+            echo "_The test writer agent stopped. Fix what it asks for, then remove the \`agent-ready\` label and add it again._"
+            echo
+            cat out/agent_test_writer_output.md
+          } > comment.md
+          gh issue comment "$ISSUE" --body-file comment.md
+
+      - name: Report failure on the issue
+        if: needs.write.result != 'success' || failure()
+        run: |
+          gh issue comment "$ISSUE" --body "The test writer agent failed (or changed files outside the test folders, which is not allowed). Details: $RUN_URL
+
+          To retry, remove the \`agent-ready\` label and add it again."

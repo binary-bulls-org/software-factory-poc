@@ -1,0 +1,105 @@
+name: agent_plan_and_tests
+
+# Reusable workflow: prepares an approved issue of the CALLING repository for implementation:
+#
+#   implementation planner (agent_implementation_planner.yml):
+#       posts "## Implementation plan" on the issue
+#   test writer (agent_test_writer.yml):
+#       pushes tests to agent/issue-<n>, posts "## Tests written", labels the issue "implementer-ready"
+#
+# The test writer starts only when the implementation planner posted a plan: a planner with
+# questions ("needs-info") or a blocked test writer stops here with a comment on the issue.
+#
+# The stages are jobs of this one workflow because labels added with GITHUB_TOKEN do not start
+# workflows, so the implementation planner cannot start the test writer with a label.
+#
+#   on:
+#     issues:
+#       types: [labeled]
+#   jobs:
+#     plan_and_tests:
+#       if: github.event.label.name == 'agent-ready'
+#       permissions:
+#         contents: write
+#         issues: write
+#         packages: read
+#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_plan_and_tests.yml@main
+#       with:
+#         issue_number: ${{ github.event.issue.number }}
+#         test_paths: tests/
+#         hermes_model: ${{ vars.HERMES_MODEL }}
+#       secrets: inherit
+on:
+  workflow_call:
+    inputs:
+      issue_number:
+        description: "The issue number to plan and write tests for"
+        required: true
+        type: number
+      test_paths:
+        description: "Space-separated path prefixes the test writer may change, e.g. 'tests/'"
+        required: false
+        type: string
+        default: tests/
+      agent_image:
+        description: "The Docker image for the agents"
+        required: false
+        type: string
+        default: ghcr.io/binary-bulls-org/software-factory-poc/agent:latest
+      hermes_model:
+        description: "The OpenRouter model ID for Hermes, e.g. nvidia/nemotron-3.5-lightning:free"
+        required: false
+        type: string
+        default: ""
+      factory_ref:
+        description: "Branch, tag or SHA of software-factory-poc to take the scripts and prompts from"
+        required: false
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+    outputs:
+      planned:
+        description: "'true' when the implementation planner posted a plan"
+        value: ${{ jobs.plan.outputs.ready }}
+      tests_written:
+        description: "'true' when the test writer pushed tests and labelled the issue implementer-ready"
+        value: ${{ jobs.tests.outputs.written }}
+
+permissions:
+  contents: write
+  issues: write
+  packages: read
+
+jobs:
+  plan:
+    permissions:
+      contents: read
+      issues: write
+      packages: read
+    uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_implementation_planner.yml@main
+    with:
+      issue_number: ${{ inputs.issue_number }}
+      agent_image: ${{ inputs.agent_image }}
+      hermes_model: ${{ inputs.hermes_model }}
+      factory_ref: ${{ inputs.factory_ref }}
+    secrets: inherit
+
+  tests:
+    needs: plan
+    if: needs.plan.outputs.ready == 'true'
+    permissions:
+      contents: write
+      issues: write
+      packages: read
+    uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_test_writer.yml@main
+    with:
+      issue_number: ${{ inputs.issue_number }}
+      test_paths: ${{ inputs.test_paths }}
+      agent_image: ${{ inputs.agent_image }}
+      hermes_model: ${{ inputs.hermes_model }}
+      factory_ref: ${{ inputs.factory_ref }}
+    secrets: inherit

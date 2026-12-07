@@ -1,0 +1,164 @@
+name: agent_implementation_planner
+
+# Reusable workflow: the implementation planner agent writes an implementation plan for an issue of the CALLING
+# repository, and the plan is posted as a comment on the issue ("## Implementation plan"). When the
+# issue is too unclear to plan, the agent's questions are posted instead and the issue gets the
+# "needs-info" label. Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise
+# Hermes on OpenRouter.
+#
+# The agent only reads the repository and returns text (no GitHub token); this job posts it.
+# The "ready" output says whether a plan was posted, so a caller can run the test writer next:
+# agent_plan_and_tests.yml does that.
+#
+#   on:
+#     issues:
+#       types: [labeled]
+#   jobs:
+#     plan:
+#       if: github.event.label.name == 'agent-ready'
+#       permissions:
+#         contents: read
+#         issues: write
+#         packages: read
+#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_implementation_planner.yml@main
+#       with:
+#         issue_number: ${{ github.event.issue.number }}
+#         hermes_model: ${{ vars.HERMES_MODEL }}
+#       secrets: inherit
+on:
+  workflow_call:
+    inputs:
+      issue_number:
+        description: "The issue number to plan"
+        required: true
+        type: number
+      agent_image:
+        description: "The Docker image for the agent"
+        required: false
+        type: string
+        default: ghcr.io/binary-bulls-org/software-factory-poc/agent:latest
+      hermes_model:
+        description: "The OpenRouter model ID for Hermes, e.g. nvidia/nemotron-3.5-lightning:free"
+        required: false
+        type: string
+        default: ""
+      factory_ref:
+        description: "Branch, tag or SHA of software-factory-poc to take the scripts and prompts from"
+        required: false
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+    outputs:
+      ready:
+        description: "'true' when a plan was posted, 'false' when the agent asked questions instead"
+        value: ${{ jobs.plan.outputs.ready }}
+
+permissions:
+  contents: read
+  issues: write
+  packages: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      ready: ${{ steps.status.outputs.ready }}
+    concurrency:
+      group: agent_implementation_planner-${{ github.repository }}-${{ inputs.issue_number }}
+      cancel-in-progress: false
+    env:
+      ISSUE: ${{ inputs.issue_number }}
+      IMAGE: ${{ inputs.agent_image }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}  # the calling repository: gh reads and comments there
+    steps:
+      - name: Check out the calling repository (the agent reads it)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          persist-credentials: false  # keep the job token out of .git/config, which the agent can read
+
+      - name: Check out the factory (scripts and prompts)
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull agent image
+        run: |
+          echo "OUTPUT=$RUNNER_TEMP/agent_implementation_planner_output.md" >> "$GITHUB_ENV"
+          docker pull "$IMAGE"
+
+      - name: Run implementation planner agent
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HERMES_MODEL: ${{ inputs.hermes_model }}
+        run: |
+          python3 factory/.software_factory/scripts/run_agent.py \
+            --agent implementation_planner \
+            --issue "$ISSUE" \
+            --with-comments \
+            --image "$IMAGE" \
+            --workspace repo \
+            --out "$OUTPUT"
+
+      - name: Read the plan status
+        id: status
+        run: |
+          status=$(grep -m1 -oiE '^\*\*Status:\*\*[[:space:]]*(ready|needs-info)' "$OUTPUT" \
+            | sed -E 's/.*\*\*[[:space:]]*//' | tr '[:upper:]' '[:lower:]' || true)
+          case "$status" in
+            ready) echo "ready=true" >> "$GITHUB_OUTPUT" ;;
+            needs-info) echo "ready=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "The agent output has no '**Status:** ready' or '**Status:** needs-info' line."; exit 1 ;;
+          esac
+          echo "Plan status: $status"
+
+      - name: Post the plan
+        if: steps.status.outputs.ready == 'true'
+        run: |
+          {
+            echo "## Implementation plan"
+            echo
+            echo "_Written by the implementation planner agent. The test writer agent writes its tests from it; to change it, comment with your feedback, then remove the \`agent-ready\` label and add it again._"
+            echo
+            cat "$OUTPUT"
+          } > "$RUNNER_TEMP/comment.md"
+          gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
+          gh issue edit "$ISSUE" --remove-label needs-info 2>/dev/null || true
+
+      - name: Post the questions
+        if: steps.status.outputs.ready == 'false'
+        run: |
+          {
+            echo "## Questions before planning"
+            echo
+            echo "_The implementation planner agent needs answers before it can plan this issue. Answer in a comment, then add the \`agent-ready\` label again._"
+            echo
+            cat "$OUTPUT"
+          } > "$RUNNER_TEMP/comment.md"
+          gh label create needs-info --color d876e3 \
+            --description "An agent needs answers from a maintainer" 2>/dev/null || true
+          gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
+          gh issue edit "$ISSUE" --add-label needs-info --remove-label agent-ready
+
+      - name: Report failure on the issue
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE" --body "The implementation planner agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          To retry, remove the \`agent-ready\` label and add it again."

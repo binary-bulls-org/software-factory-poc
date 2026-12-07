@@ -7,7 +7,8 @@ Backend, chosen by which secret is set:
 
 The agent gets:
 - its system prompt: .software_factory/agents/system_prompts/agent_<name>.md
-- the GitHub issue or pull request (title + body) as the user message
+- the GitHub issue or pull request (title + body) as the user message; with --with-comments also
+  the issue's comments (e.g. the implementation plan for the test writer)
 - the repository at /workspace, writable only for agents with "writable"
 - only the tools listed in AGENTS for that backend
 
@@ -52,6 +53,16 @@ AGENTS = {
         "github": True,
         "writable": False,
     },
+    "implementation_planner": {
+        "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
+        "github": False,
+        "writable": False,
+    },
+    "test_writer": {
+        "tools": {"claude": "Read,Grep,Glob,Edit,Write,Bash", "hermes": "file,terminal"},
+        "github": True,
+        "writable": True,
+    },
 }
 
 # Commits made by agents.
@@ -70,9 +81,10 @@ def fail(message: str) -> None:
     sys.exit(1)
 
 
-def fetch_issue(number: int) -> dict:
+def fetch_issue(number: int, with_comments: bool = False) -> dict:
+    fields = "number,title,body" + (",comments" if with_comments else "")
     result = subprocess.run(
-        ["gh", "issue", "view", str(number), "--json", "number,title,body"],
+        ["gh", "issue", "view", str(number), "--json", fields],
         capture_output=True,
         text=True,
     )
@@ -94,7 +106,16 @@ def fetch_pr(number: int) -> dict:
 
 def build_user_message(issue: dict) -> str:
     body = (issue.get("body") or "").strip() or "(empty)"
-    return f"GitHub issue #{issue['number']}\n\nTITLE: {issue['title']}\n\nBODY:\n{body}\n"
+    message = f"GitHub issue #{issue['number']}\n\nTITLE: {issue['title']}\n\nBODY:\n{body}\n"
+    comments = issue.get("comments")
+    if comments is None:
+        return message
+    parts = [message, f"\nCOMMENTS ({len(comments)}, oldest first):\n"]
+    for comment in comments:
+        author = (comment.get("author") or {}).get("login") or "unknown"
+        text = (comment.get("body") or "").strip() or "(empty)"
+        parts.append(f"\n--- comment by @{author} ---\n{text}\n")
+    return "".join(parts)
 
 
 def build_pr_message(pr: dict) -> str:
@@ -212,12 +233,14 @@ def main() -> None:
     parser.add_argument("--image", required=True, help="agent image, e.g. ghcr.io/owner/repo/agent:latest")
     parser.add_argument("--out", required=True, type=Path, help="file to write the agent output to")
     parser.add_argument("--workspace", type=Path, default=REPO_ROOT, help="repo checkout to mount (default: this repo)")
+    parser.add_argument("--with-comments", action="store_true", help="also give the agent the issue's comments")
     args = parser.parse_args()
 
     if args.pr is not None:
         message, what = build_pr_message(fetch_pr(args.pr)), f"pull request #{args.pr}"
     else:
-        message, what = build_user_message(fetch_issue(args.issue)), f"issue #{args.issue}"
+        issue = fetch_issue(args.issue, with_comments=args.with_comments)
+        message, what = build_user_message(issue), f"issue #{args.issue}"
     output = run_agent(args.agent, message, args.image, args.workspace.resolve())
     args.out.write_text(output + "\n", encoding="utf-8")
     print(f"run_agent: {args.agent} finished for {what}, output in {args.out}")

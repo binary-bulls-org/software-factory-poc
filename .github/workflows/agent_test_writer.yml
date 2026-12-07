@@ -1,8 +1,8 @@
 name: agent_test_writer
 
 # Reusable workflow: the test writer agent writes tests for an issue of the CALLING repository from
-# the implementation plan the planner agent posted on it (agent_planner.yml), commits them on the
-# branch agent/issue-<n> and pushes it. Then a comment on the issue says which tests were written,
+# the implementation plan that the implementation planner agent (agent_implementation_planner.yml)
+# posted on it, commits them on the branch agent/issue-<n> and pushes it. Then a comment on the issue says which tests were written,
 # where they are (branch, commit, changed files) and how to run them, and the issue gets the
 # "implementer-ready" label: the issue has a plan and tests and is ready for implementation.
 # Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
@@ -12,7 +12,7 @@ name: agent_test_writer
 #
 #   jobs:
 #     plan:
-#       ...  # agent_planner.yml
+#       ...  # agent_implementation_planner.yml
 #     tests:
 #       needs: plan
 #       if: needs.plan.outputs.ready == 'true'
@@ -27,8 +27,8 @@ name: agent_test_writer
 #         hermes_model: ${{ vars.HERMES_MODEL }}
 #       secrets: inherit
 #
-# agent_plan_and_tests.yml already chains planner -> test writer; use that instead of wiring the
-# jobs yourself unless you need a different order.
+# agent_plan_and_tests.yml already chains implementation planner -> test writer; use that instead
+# of wiring the jobs yourself unless you need a different order.
 # Protect the default branch (require a pull request) so the agent can only push its own branches.
 on:
   workflow_call:

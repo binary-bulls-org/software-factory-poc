@@ -2,15 +2,16 @@ name: agent_plan_and_tests
 
 # Reusable workflow: prepares an approved issue of the CALLING repository for implementation:
 #
-#   planner (agent_planner.yml)         posts "## Implementation plan" on the issue
-#   test writer (agent_test_writer.yml) pushes tests to agent/issue-<n>, posts "## Tests written",
-#                                       labels the issue "implementer-ready"
+#   implementation planner (agent_implementation_planner.yml):
+#       posts "## Implementation plan" on the issue
+#   test writer (agent_test_writer.yml):
+#       pushes tests to agent/issue-<n>, posts "## Tests written", labels the issue "implementer-ready"
 #
-# The test writer starts only when the planner posted a plan: a planner with questions
-# ("needs-info") or a blocked test writer stops here with a comment on the issue.
+# The test writer starts only when the implementation planner posted a plan: a planner with
+# questions ("needs-info") or a blocked test writer stops here with a comment on the issue.
 #
 # The stages are jobs of this one workflow because labels added with GITHUB_TOKEN do not start
-# workflows, so the planner cannot start the test writer with a label.
+# workflows, so the implementation planner cannot start the test writer with a label.
 #
 #   on:
 #     issues:
@@ -62,7 +63,7 @@ on:
         required: false
     outputs:
       planned:
-        description: "'true' when the planner posted a plan"
+        description: "'true' when the implementation planner posted a plan"
         value: ${{ jobs.plan.outputs.ready }}
       tests_written:
         description: "'true' when the test writer pushed tests and labelled the issue implementer-ready"
@@ -79,7 +80,7 @@ jobs:
       contents: read
       issues: write
       packages: read
-    uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_planner.yml@main
+    uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_implementation_planner.yml@main
     with:
       issue_number: ${{ inputs.issue_number }}
       agent_image: ${{ inputs.agent_image }}

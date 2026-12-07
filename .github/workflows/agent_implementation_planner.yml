@@ -1,6 +1,6 @@
-name: agent_planner
+name: agent_implementation_planner
 
-# Reusable workflow: the planner agent writes an implementation plan for an issue of the CALLING
+# Reusable workflow: the implementation planner agent writes an implementation plan for an issue of the CALLING
 # repository, and the plan is posted as a comment on the issue ("## Implementation plan"). When the
 # issue is too unclear to plan, the agent's questions are posted instead and the issue gets the
 # "needs-info" label. Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise
@@ -20,7 +20,7 @@ name: agent_planner
 #         contents: read
 #         issues: write
 #         packages: read
-#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_planner.yml@main
+#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_implementation_planner.yml@main
 #       with:
 #         issue_number: ${{ github.event.issue.number }}
 #         hermes_model: ${{ vars.HERMES_MODEL }}
@@ -69,7 +69,7 @@ jobs:
     outputs:
       ready: ${{ steps.status.outputs.ready }}
     concurrency:
-      group: agent_planner-${{ github.repository }}-${{ inputs.issue_number }}
+      group: agent_implementation_planner-${{ github.repository }}-${{ inputs.issue_number }}
       cancel-in-progress: false
     env:
       ISSUE: ${{ inputs.issue_number }}
@@ -99,17 +99,17 @@ jobs:
 
       - name: Pull agent image
         run: |
-          echo "OUTPUT=$RUNNER_TEMP/agent_planner_output.md" >> "$GITHUB_ENV"
+          echo "OUTPUT=$RUNNER_TEMP/agent_implementation_planner_output.md" >> "$GITHUB_ENV"
           docker pull "$IMAGE"
 
-      - name: Run planner agent
+      - name: Run implementation planner agent
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           HERMES_MODEL: ${{ inputs.hermes_model }}
         run: |
           python3 factory/.software_factory/scripts/run_agent.py \
-            --agent planner \
+            --agent implementation_planner \
             --issue "$ISSUE" \
             --with-comments \
             --image "$IMAGE" \
@@ -134,7 +134,7 @@ jobs:
           {
             echo "## Implementation plan"
             echo
-            echo "_Written by the planner agent. The test writer agent writes its tests from it; to change it, comment with your feedback, then remove the \`agent-ready\` label and add it again._"
+            echo "_Written by the implementation planner agent. The test writer agent writes its tests from it; to change it, comment with your feedback, then remove the \`agent-ready\` label and add it again._"
             echo
             cat "$OUTPUT"
           } > "$RUNNER_TEMP/comment.md"
@@ -147,7 +147,7 @@ jobs:
           {
             echo "## Questions before planning"
             echo
-            echo "_The planner agent needs answers before it can plan this issue. Answer in a comment, then add the \`agent-ready\` label again._"
+            echo "_The implementation planner agent needs answers before it can plan this issue. Answer in a comment, then add the \`agent-ready\` label again._"
             echo
             cat "$OUTPUT"
           } > "$RUNNER_TEMP/comment.md"
@@ -159,6 +159,6 @@ jobs:
       - name: Report failure on the issue
         if: failure()
         run: |
-          gh issue comment "$ISSUE" --body "The planner agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          gh issue comment "$ISSUE" --body "The implementation planner agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
           To retry, remove the \`agent-ready\` label and add it again."

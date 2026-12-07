@@ -1,0 +1,108 @@
+name: agent_spec_planner
+
+# Reusable workflow: the spec planner agent replies in the issue conversation in the CALLING repository,
+# helping a person turn a rough idea into a specification. It runs Claude Code when the caller passes
+# CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter (OPENROUTER_API_KEY + the hermes_model input).
+#
+# Call it from any repository (see .github/workflows/on_spec_conversation.yml for a full example):
+#
+#   jobs:
+#     plan:
+#       permissions:
+#         contents: read
+#         issues: write
+#         packages: read
+#       uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_spec_planner.yml@main
+#       with:
+#         issue_number: ${{ github.event.issue.number }}
+#         hermes_model: ${{ vars.HERMES_MODEL }}
+#       secrets: inherit
+on:
+  workflow_call:
+    inputs:
+      issue_number:
+        description: "The issue number to talk in"
+        required: true
+        type: number
+      agent_image:
+        description: "The Docker image for the agent"
+        required: false
+        type: string
+        default: ghcr.io/binary-bulls-org/software-factory-poc/agent:latest
+      hermes_model:
+        description: "The OpenRouter model ID for Hermes"
+        required: false
+        type: string
+        default: ""
+      factory_ref:
+        description: "Branch, tag or SHA of software-factory-poc to take the scripts and prompts from"
+        required: false
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+  issues: write
+  packages: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ISSUE: ${{ inputs.issue_number }}
+      IMAGE: ${{ inputs.agent_image }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}  # the calling repository: gh reads and comments there
+    steps:
+      - name: Check out the calling repository (the agent reads it)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          persist-credentials: false  # keep the job token out of .git/config, which the agent can read
+
+      - name: Check out the factory (scripts and prompts)
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull agent image
+        run: |
+          echo "OUTPUT=$RUNNER_TEMP/agent_spec_planner_output.md" >> "$GITHUB_ENV"
+          docker pull "$IMAGE"
+
+      - name: Run spec planner agent
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HERMES_MODEL: ${{ inputs.hermes_model }}
+        run: |
+          python3 factory/.software_factory/scripts/run_agent.py \
+            --agent spec_planner \
+            --with-comments \
+            --issue "$ISSUE" \
+            --image "$IMAGE" \
+            --workspace repo \
+            --out "$OUTPUT"
+
+      - name: Post reply
+        run: gh issue comment "$ISSUE" --body-file "$OUTPUT"
+
+      - name: Report failure on the issue
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE" --body "The spec planner agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

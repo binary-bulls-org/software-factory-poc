@@ -149,6 +149,7 @@ jobs:
       packages: read
     uses: binary-bulls-org/software-factory-poc/.github/workflows/agent_reviewer.yml@main
     with:
+      issue_number: ${{ inputs.issue_number }}
       pr_number: ${{ fromJSON(needs.develop.outputs.pr_number) }}
       agent_image: ${{ inputs.agent_image }}
       hermes_model: ${{ inputs.hermes_model }}

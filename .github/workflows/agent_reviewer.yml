@@ -29,6 +29,10 @@ name: agent_reviewer
 on:
   workflow_call:
     inputs:
+      issue_number:
+        description: "The issue number to review the fix for"
+        required: true
+        type: number
       pr_number:
         description: "The pull request number to review"
         required: true
@@ -142,10 +146,50 @@ jobs:
       - name: Report failure on the pull request
         if: needs.review.result != 'success' || failure()
         run: |
-          gh pr comment "$PR" --body "The reviewer agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-          To retry, remove the \`ready-for-review\` label and add it again."
+          gh pr comment "$PR" --body "The reviewer agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
       - name: Remove the ready-for-review label (adding it again starts a new review)
         if: always()
         run: gh pr edit "$PR" --remove-label ready-for-review || true
+
+  redevelop:
+    needs: [review, post]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        if: needs.review.result == 'success'
+        with:
+          name: agent_reviewer_output
+          
+      - name: Check review output
+        id: check_review
+        if: needs.review.result == 'success'
+        run: |
+          # Adjust the path/filename to match what the agent actually outputs
+          OUTPUT_FILE="agent_reviewer_output.md"  # or output.md, response.txt, etc.
+
+          if [ ! -f "$OUTPUT_FILE" ]; then
+            echo "Output file not found, listing directory:"
+            ls -la
+            exit 1
+          fi
+
+          FIRST_LINE=$(head -n 1 "$OUTPUT_FILE")
+
+          if [[ "$FIRST_LINE" == "Verdict: changes requested"* ]]; then
+            echo "changes_required=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changes_required=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Re-enter orchestrator
+        if: steps.check_review.outputs.changes_required == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run on_issue_labeled.yml \
+            --repo "${{ github.repository }}" \
+            --ref main \
+            -f issue_number=${{ inputs.issue_number }}
+            
+

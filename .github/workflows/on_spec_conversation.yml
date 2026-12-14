@@ -16,7 +16,8 @@ jobs:
   plan:
     if: >-
       (github.event_name == 'issues'
-        && github.event.label.name == 'spec')
+        && github.event.label.name == 'spec'
+        && !contains(github.event.issue.labels.*.name, 'agent-ready'))
       || (github.event_name == 'issue_comment'
         && !github.event.issue.pull_request
         && github.event.comment.user.type != 'Bot'

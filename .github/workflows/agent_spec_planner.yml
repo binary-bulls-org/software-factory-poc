@@ -16,7 +16,11 @@ name: agent_spec_planner
 #       with:
 #         issue_number: ${{ github.event.issue.number }}
 #         hermes_model: ${{ vars.HERMES_MODEL }}
-#       secrets: inherit
+#       secrets:
+#         # `secrets: inherit` only works inside one organization; from a repository of another
+#         # owner pass the secrets explicitly:
+#         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+#         OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 on:
   workflow_call:
     inputs:
@@ -84,6 +88,21 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           hermes_model: ${{ inputs.hermes_model }}
+
+      - name: Remove tool noise from the reply
+        # Hermes appends a "File-mutation verifier" warning (and a bullet per failed edit) when the model
+        # tried to write a file. It is about the agent's tools, not part of the conversation.
+        run: |
+          python3 - <<'PY'
+          import os, re
+          path = os.environ["OUTPUT"]
+          text = open(path, encoding="utf-8").read()
+          text = re.sub(r"\n*\u26a0\ufe0f? *File-mutation verifier:.*?(?=\n\n[^ \u2022]|\Z)", "", text, flags=re.S)
+          text = text.rstrip() + "\n"
+          if not text.strip():
+              raise SystemExit("agent reply is empty after removing tool noise")
+          open(path, "w", encoding="utf-8").write(text)
+          PY
 
       - name: Post reply
         run: gh issue comment "$ISSUE" --body-file "$OUTPUT"

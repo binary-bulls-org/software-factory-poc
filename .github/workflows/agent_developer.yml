@@ -74,7 +74,6 @@ jobs:
       cancel-in-progress: false
     env:
       ISSUE: ${{ inputs.issue_number }}
-      IMAGE: ${{ inputs.agent_image }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}  # the calling repository
     steps:
@@ -92,34 +91,22 @@ jobs:
           path: factory
           persist-credentials: false
 
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull agent image
-        run: |
-          echo "OUTPUT=$RUNNER_TEMP/agent_developer_output.md" >> "$GITHUB_ENV"
-          docker pull "$IMAGE"
-
       - name: Make sure the ready-for-review label exists
         run: |
           gh label create ready-for-review --color 0e8a16 \
             --description "Starts the reviewer agent" 2>/dev/null || true
 
       - name: Run developer agent
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          HERMES_MODEL: ${{ inputs.hermes_model }}
-        run: |
-          python3 factory/.software_factory/scripts/run_agent.py \
-            --agent developer \
-            --issue "$ISSUE" \
-            --image "$IMAGE" \
-            --workspace repo \
-            --out "$OUTPUT"
+        uses: ./factory/.github/actions/run_agent
+        with:
+          agent: developer
+          issue_number: ${{ inputs.issue_number }}
+          docker_image: ${{ inputs.agent_image }}
+          workspace: repo
+          output_file: ${{ runner.temp }}/agent_developer_output.md
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
+          hermes_model: ${{ inputs.hermes_model }}
 
       - name: Post summary
         run: gh issue comment "$ISSUE" --body-file "$OUTPUT"

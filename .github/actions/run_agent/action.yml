@@ -1,0 +1,95 @@
+name: run_agent
+description: "Logs in to GHCR, pulls the agent docker image and runs an agent."
+
+inputs:
+  agent:
+    description: "ID or name of agent that is going to be started."
+    required: true
+  issue_number:
+    description: "Issue number the agent should work on."
+    required: false
+  pr_number:
+    description: "Pull request number the agent should work on."
+    required: false
+  docker_image:
+    description: "Docker agent image"
+    required: true
+  workspace:
+    description: "Repo checkout to mount."
+    default: repo # assuming that the workspace repository is already mounted in the VM under the "repo" path.
+  output_file:
+    description: "File to write the agent output to."
+    required: true
+  with_comments:
+    description: "Whether to give the agent the issue's comments"
+    required: false
+  claude_code_oauth_token:
+    description: "Claude Code OAUTH token the agent will use."
+    required: false
+  openrouter_api_key:
+    description: "Openrouter API key the agent will use with Hermes."
+    required: false
+  hermes_model:
+    description: "Name of a model that will be used with Openrouter API key and Hermes."
+    required: false
+
+runs:
+  using: composite  # GitHub action consisted of multiple steps.
+  steps:
+    - name: Log in to GHCR
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+
+    - name: Pull agent image
+      shell: bash
+      # Passing values through env prevents shell injection and makes them
+      # available to the processes started by this step (they are not available
+      # outside this step).
+      env:
+        DOCKER_IMAGE: ${{ inputs.docker_image }}
+        OUT: ${{ inputs.output_file }}
+      run: |
+        echo "OUTPUT=$OUT" >> "$GITHUB_ENV"
+        docker pull "$DOCKER_IMAGE"
+
+    - name: Run ${{ inputs.agent }} agent
+      shell: bash
+      # Load credentials and model info into env variables
+      # so run_agent.py can access them.
+      env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude_code_oatuh_token }}
+          OPENROUTER_API_KEY: ${{ inputs.openrouter_api_key }}
+          HERMES_MODEL: ${{ inputs.hermes_model }}
+          AGENT: ${{ inputs.agent }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          DOCKER_IMAGE: ${{ inputs.docker_image }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          WORKSPACE: ${{ inputs.workspace }}
+          WITH_COMMENTS: ${{ inputs.with_comments }}
+      # run_agent.py is run from the root directory of GitHub runner VM 
+      # (it should have "repo" and "factory" directories mounted)
+      # Below args table is created. It contains optional arguments.
+      run: |
+        args=(
+          --agent "$AGENT"
+          --image "$DOCKER_IMAGE"
+          --workspace "$WORKSPACE"
+          --out "$OUTPUT"
+        )
+
+        if [ -n "$ISSUE_NUMBER" ]; then
+          args+=(--issue "$ISSUE_NUMBER")
+        fi
+
+        if [ -n "$PR_NUMBER" ]; then
+          args+=(--pr "$PR_NUMBER")
+        fi
+
+        if [ "$WITH_COMMENTS" = "true" ]; then
+          args+=(--with-comments)
+        fi
+
+        python3 factory/.software_factory/scripts/run_agent.py "${args[@]}"

@@ -91,7 +91,6 @@ jobs:
       group: agent_test_writer-${{ github.repository }}-${{ inputs.issue_number }}
       cancel-in-progress: false
     env:
-      IMAGE: ${{ inputs.agent_image }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TEST_PATHS: ${{ inputs.test_paths }}
     steps:
@@ -121,32 +120,22 @@ jobs:
           path: factory
           persist-credentials: false
 
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull agent image
+      - name: Prepare the output folder and remember the start commit
         run: |
-          echo "OUTPUT=$RUNNER_TEMP/out/agent_test_writer_output.md" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/out"
           git -C repo rev-parse HEAD > "$RUNNER_TEMP/out/start_sha"
-          docker pull "$IMAGE"
 
       - name: Run test writer agent
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          HERMES_MODEL: ${{ inputs.hermes_model }}
-        run: |
-          python3 factory/.software_factory/scripts/run_agent.py \
-            --agent test_writer \
-            --issue "$ISSUE" \
-            --with-comments \
-            --image "$IMAGE" \
-            --workspace repo \
-            --out "$OUTPUT"
+        uses: ./factory/.github/actions/run_agent
+        with:
+          agent: test_writer
+          issue_number: ${{ inputs.issue_number }}
+          docker_image: ${{ inputs.agent_image }}
+          with_comments: "true"
+          output_file: ${{ runner.temp }}/out/agent_test_writer_output.md
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
+          hermes_model: ${{ inputs.hermes_model }}
 
       - name: Read the report status
         id: status

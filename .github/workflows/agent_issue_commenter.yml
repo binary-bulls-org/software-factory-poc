@@ -62,7 +62,6 @@ jobs:
     timeout-minutes: 20
     env:
       ISSUE: ${{ inputs.issue_number }}
-      IMAGE: ${{ inputs.agent_image }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}  # the calling repository: gh reads and comments there
     steps:
@@ -80,29 +79,16 @@ jobs:
           path: factory
           persist-credentials: false
 
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull agent image
-        run: |
-          echo "OUTPUT=$RUNNER_TEMP/agent_issue_commenter_output.md" >> "$GITHUB_ENV"
-          docker pull "$IMAGE"
-
       - name: Run issue commenter agent
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          HERMES_MODEL: ${{ inputs.hermes_model }}
-        run: |
-          python3 factory/.software_factory/scripts/run_agent.py \
-            --agent issue_commenter \
-            --issue "$ISSUE" \
-            --image "$IMAGE" \
-            --workspace repo \
-            --out "$OUTPUT"
+        uses: ./factory/.github/actions/run_agent
+        with:
+          agent: issue_commenter
+          issue_number: ${{ inputs.issue_number }}
+          docker_image: ${{ inputs.agent_image }}
+          output_file: ${{ runner.temp }}/agent_issue_commenter_output.md
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
+          hermes_model: ${{ inputs.hermes_model }}
 
       - name: Post comment
         run: gh issue comment "$ISSUE" --body-file "$OUTPUT"

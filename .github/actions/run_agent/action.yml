@@ -60,7 +60,7 @@ runs:
       # Load credentials and model info into env variables
       # so run_agent.py can access them.
       env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude_code_oatuh_token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude_code_oauth_token }}
           OPENROUTER_API_KEY: ${{ inputs.openrouter_api_key }}
           HERMES_MODEL: ${{ inputs.hermes_model }}
           AGENT: ${{ inputs.agent }}

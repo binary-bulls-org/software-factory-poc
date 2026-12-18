@@ -4,8 +4,13 @@ name: on_spec_conversation
 #   - the `spec` label is added to an issue  -> the spec planner posts its first reply
 #   - a person comments on an issue labelled `spec` -> the spec planner answers
 # Only comments from people with write access count, and never the spec planner's own comments.
-# Once a person approves the issue with `agent-ready`, the conversation is over: the implementation
-# agents take it from there, and comments on the issue (e.g. feedback on the plan) are for them.
+# The issue form adds the `spec` label for anyone who opens an issue, so the first reply is only posted when the
+# issue was opened by someone with write access. For an issue opened by anyone else, a person with write access
+# starts the conversation by commenting on it, once the issue has the `spec` label.
+# When the spec planner posts the final specification, it hands the issue over: this workflow adds the
+# `plan-ready` label and removes the `spec` label. The conversation is then over: the issue carries the final
+# specification and is ready for the implementation planner, which picks it up from the `plan-ready` label.
+# To change the specification afterwards, remove `plan-ready` and add `spec` again.
 on:
   issues:
     types: [labeled]
@@ -17,12 +22,15 @@ jobs:
     if: >-
       (github.event_name == 'issues'
         && github.event.label.name == 'spec'
-        && !contains(github.event.issue.labels.*.name, 'agent-ready'))
+        && !contains(github.event.issue.labels.*.name, 'agent-ready')
+        && !contains(github.event.issue.labels.*.name, 'plan-ready')
+        && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
       || (github.event_name == 'issue_comment'
         && !github.event.issue.pull_request
         && github.event.comment.user.type != 'Bot'
         && contains(github.event.issue.labels.*.name, 'spec')
         && !contains(github.event.issue.labels.*.name, 'agent-ready')
+        && !contains(github.event.issue.labels.*.name, 'plan-ready')
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     # One spec planner run per issue at a time, so replies do not race. On the job (not the
     # workflow) so unrelated events on the same issue, e.g. other labels, never take its place in the queue.
@@ -38,3 +46,25 @@ jobs:
       issue_number: ${{ github.event.issue.number }}
       hermes_model: ${{ vars.HERMES_MODEL }}
     secrets: inherit
+
+  # The spec planner posted the final specification: close the conversation and hand the issue over.
+  # Labels added with GITHUB_TOKEN do not start other workflows, so a workflow that listens for `plan-ready`
+  # starts only when a person adds the label, not from this step.
+  hand_off:
+    needs: plan
+    if: needs.plan.outputs.final_spec == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - name: Make sure the plan-ready label exists
+        run: |
+          gh label create plan-ready --color 0e8a16 \
+            --description "Final spec is ready, next: implementation planning" 2>/dev/null || true
+
+      - name: Close the conversation
+        run: gh issue edit "$ISSUE" --add-label plan-ready --remove-label spec

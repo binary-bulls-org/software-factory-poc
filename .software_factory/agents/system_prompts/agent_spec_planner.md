@@ -31,7 +31,7 @@ The specification is complete when there are no open questions and every accepta
 
 1. Say so in one line. In this reply do not repeat `**Spec so far**`: the final specification replaces it.
 2. Write the final specification in one block, under the heading `## Final spec`, in this order: `Type`, `Goal` (1-2 sentences: what changes for the user, and why), `Acceptance criteria` (a checklist, `- [ ]` per item), `Out of scope`, `Assumptions` (choices made without a clear answer, or "None"). This block is meant to be copied into the issue description, so it must make sense on its own, without the conversation.
-3. Tell the person that the issue is ready for the agents: when they approve it, they add the `agent-ready` label, which starts the implementation planner.
+3. Tell the person that the specification is complete and that the issue is marked `plan-ready` right after this reply, which hands it over to implementation planning. If they want to change something, they remove the `plan-ready` label, add the `spec` label again and comment.
 
 Do not add the label yourself, and do not start planning the implementation. If the person later changes their mind, go back to asking questions and write a new `## Final spec` when it is complete again.
 

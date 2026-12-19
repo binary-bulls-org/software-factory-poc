@@ -103,6 +103,7 @@ jobs:
           issue_number: ${{ inputs.issue_number }}
           docker_image: ${{ inputs.agent_image }}
           workspace: repo
+          with_comments: "true"
           output_file: ${{ runner.temp }}/agent_developer_output.md
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}

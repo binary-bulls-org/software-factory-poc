@@ -8,8 +8,8 @@ name: on_spec_conversation
 # issue was opened by someone with write access. For an issue opened by anyone else, a person with write access
 # starts the conversation by commenting on it, once the issue has the `spec` label.
 # When the spec planner posts the final specification, it hands the issue over: this workflow copies the
-# specification into the issue description, adds the `plan-ready` label and removes the `spec` label. The conversation is then over: the issue carries the final
-# specification and is ready for the implementation planner, which picks it up from the `plan-ready` label.
+# specification into the issue description, adds the `plan-ready` label, removes the `spec` label and starts the
+# implementation planner. The conversation is then over.
 # To change the specification afterwards, remove `plan-ready`, add `spec` again, wait for the reply and then comment.
 # (Commenting right away would start a second reply, because both events start the agent.)
 on:
@@ -49,8 +49,8 @@ jobs:
     secrets: inherit
 
   # The spec planner posted the final specification: close the conversation and hand the issue over.
-  # Labels added with GITHUB_TOKEN do not start other workflows, so a workflow that listens for `plan-ready`
-  # starts only when a person adds the label, not from this step.
+  # Labels added with GITHUB_TOKEN do not start other workflows, so the implementation planner is called below
+  # instead of from on_issue_plan.yml.
   mark_plan_ready:
     needs: plan
     if: needs.plan.outputs.final_spec == 'true'
@@ -99,3 +99,15 @@ jobs:
         if: failure()
         run: |
           gh issue comment "$ISSUE" --body "Could not hand this issue over to implementation planning. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+  implementation_plan:
+    needs: mark_plan_ready
+    permissions:
+      contents: read
+      issues: write
+      packages: read
+    uses: ./.github/workflows/agent_implementation_planner.yml
+    with:
+      issue_number: ${{ github.event.issue.number }}
+      hermes_model: ${{ vars.HERMES_MODEL }}
+    secrets: inherit

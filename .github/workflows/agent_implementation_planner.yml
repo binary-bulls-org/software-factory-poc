@@ -15,7 +15,7 @@ name: agent_implementation_planner
 #       types: [labeled]
 #   jobs:
 #     plan:
-#       if: github.event.label.name == 'agent-ready'
+#       if: github.event.label.name == 'plan-ready'
 #       permissions:
 #         contents: read
 #         issues: write
@@ -120,7 +120,7 @@ jobs:
           {
             echo "## Implementation plan"
             echo
-            echo "_Written by the implementation planner agent. The test writer agent writes its tests from it; to change it, comment with your feedback, then remove the \`agent-ready\` label and add it again._"
+            echo "_Written by the implementation planner agent. The developer agent follows it when you add \`agent-ready\`. To change it, comment with your feedback, then remove the \`plan-ready\` label and add it again._"
             echo
             cat "$OUTPUT"
           } > "$RUNNER_TEMP/comment.md"
@@ -133,18 +133,18 @@ jobs:
           {
             echo "## Questions before planning"
             echo
-            echo "_The implementation planner agent needs answers before it can plan this issue. Answer in a comment, then add the \`agent-ready\` label again._"
+            echo "_The implementation planner agent needs answers before it can plan this issue. Answer in a comment, then remove the \`plan-ready\` label and add it again._"
             echo
             cat "$OUTPUT"
           } > "$RUNNER_TEMP/comment.md"
           gh label create needs-info --color d876e3 \
             --description "An agent needs answers from a maintainer" 2>/dev/null || true
           gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
-          gh issue edit "$ISSUE" --add-label needs-info --remove-label agent-ready
+          gh issue edit "$ISSUE" --add-label needs-info --remove-label plan-ready
 
       - name: Report failure on the issue
         if: failure()
         run: |
           gh issue comment "$ISSUE" --body "The implementation planner agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-          To retry, remove the \`agent-ready\` label and add it again."
+          To retry, remove the \`plan-ready\` label and add it again."

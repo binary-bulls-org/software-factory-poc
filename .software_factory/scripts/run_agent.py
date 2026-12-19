@@ -38,11 +38,6 @@ PROMPTS_DIR = REPO_ROOT / ".software_factory" / "agents" / "system_prompts"
 # rely on the read-only mount; "terminal" is the shell). Hermes has no command allowlist, so
 # protect the default branch with branch protection.
 AGENTS = {
-    "issue_commenter": {
-        "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
-        "github": False,
-        "writable": False,
-    },
     "developer": {
         "tools": {"claude": "Read,Grep,Glob,Edit,Write,Bash", "hermes": "file,terminal"},
         "github": True,
@@ -231,7 +226,7 @@ def run_agent(name: str, user_message: str, image: str, workspace: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--agent", required=True, help="agent name, e.g. issue_commenter")
+    parser.add_argument("--agent", required=True, help="agent name")
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--issue", type=int, help="issue number")
     target.add_argument("--pr", type=int, help="pull request number")

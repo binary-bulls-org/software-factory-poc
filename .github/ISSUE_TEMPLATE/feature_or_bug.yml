@@ -1,0 +1,94 @@
+name: Feature or bug
+description: Describe the change. Only the summary is required; the spec planner asks about the rest.
+labels: ["spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The spec planner agent turns this issue into a specification: goal, behaviour, acceptance criteria, scope and constraints.
+        Each field below says what it should contain, with an example in grey (the example is not saved).
+        Fill in what you know. Every field you leave empty becomes a question in the conversation.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: |
+        Should contain: the problem or the missing capability in 2-4 sentences, and the area of the system it belongs to.
+        Should not contain: a description of the implementation. That comes later.
+      placeholder: "Example: Reports can only be downloaded as PDF. Add CSV export to the report page so the data can be processed in other tools."
+    validations:
+      required: true
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      description: A new capability is a feature. Something that exists but does not work as intended is a bug.
+      options:
+        - Feature
+        - Bug
+        - Not sure
+    validations:
+      required: false
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: |
+        Should contain: who or what is affected, what the current limitation is, and what it costs today (time, errors, workarounds).
+      placeholder: "Example: Analysts copy numbers from the PDF by hand to build charts. It takes about 30 minutes per report and causes copy errors."
+    validations:
+      required: false
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Expected behaviour
+      description: |
+        Should contain: concrete inputs and outputs, an API or interface sketch, or an example flow. One case per line.
+        For a bug, instead give: steps to reproduce, expected result, actual result, and the environment (version, OS, configuration).
+      placeholder: |
+        Example:
+        - The user opens a report and clicks "Export CSV".
+        - The browser downloads report-<id>.csv with a header row and one row per table row.
+        - For an empty report the file contains only the header row.
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: |
+        Should contain: statements that a person or a test can mark as done or not done. One criterion per line, as a checklist.
+        Avoid vague wording such as "works well", "is fast" or "is handled properly".
+      placeholder: |
+        Example:
+        - [ ] Exporting a report with 3 rows produces a CSV with a header and 3 data rows
+        - [ ] Exporting an empty report produces a CSV with only the header row
+        - [ ] Values that contain commas are quoted
+    validations:
+      required: false
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: Non-goals
+      description: |
+        Should contain: related things this change deliberately leaves out. This keeps the change small and the review focused.
+      placeholder: |
+        Example:
+        - No Excel (.xlsx) export
+        - No change to the PDF export
+    validations:
+      required: false
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints and affected code
+      description: |
+        Should contain: modules, files or interfaces involved, backward compatibility, performance or security requirements,
+        dependencies, and related issues or pull requests.
+      placeholder: |
+        Example:
+        - Touches the report export module and the report page
+        - Must handle reports with 100000 rows without loading them fully into memory
+        - Related: #12
+    validations:
+      required: false

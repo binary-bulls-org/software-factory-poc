@@ -18,7 +18,7 @@ name: agent_plan_and_tests
 #       types: [labeled]
 #   jobs:
 #     plan_and_tests:
-#       if: github.event.label.name == 'agent-ready'
+#       if: github.event.label.name == 'implementation-ready'
 #       permissions:
 #         contents: write
 #         issues: write

@@ -8,7 +8,8 @@ Backend, chosen by which secret is set:
 The agent gets:
 - its system prompt: .software_factory/agents/system_prompts/agent_<name>.md
 - the GitHub issue or pull request (title + body) as the user message; with --with-comments also
-  the issue's comments (e.g. the implementation plan for the test writer)
+  the issue's comments (e.g. the implementation plan) written by
+  people with write access or by the factory
 - the repository at /workspace, writable only for agents with "writable"
 - only the tools listed in AGENTS for that backend
 
@@ -104,12 +105,20 @@ def fetch_pr(number: int) -> dict:
     return json.loads(result.stdout)
 
 
+def trusted(comment: dict) -> bool:
+    """Whether a comment may reach an agent. Anyone can comment on an issue of a public repository, and some
+    agents hold a write token, so only people with write access and the factory's own comments count."""
+    author = (comment.get("author") or {}).get("login")
+    return author == "github-actions" or comment.get("authorAssociation") in ("OWNER", "MEMBER", "COLLABORATOR")
+
+
 def build_user_message(issue: dict) -> str:
     body = (issue.get("body") or "").strip() or "(empty)"
     message = f"GitHub issue #{issue['number']}\n\nTITLE: {issue['title']}\n\nBODY:\n{body}\n"
     comments = issue.get("comments")
     if comments is None:
         return message
+    comments = [comment for comment in comments if trusted(comment)]
     parts = [message, f"\nCOMMENTS ({len(comments)}, oldest first):\n"]
     for comment in comments:
         author = (comment.get("author") or {}).get("login") or "unknown"

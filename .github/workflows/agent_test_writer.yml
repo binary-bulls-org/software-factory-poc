@@ -229,7 +229,7 @@ jobs:
           {
             echo "## Tests not written"
             echo
-            echo "_The test writer agent stopped. Fix what it asks for, then remove the \`agent-ready\` label and add it again._"
+            echo "_The test writer agent stopped. Fix what it asks for, then remove the \`implementation-ready\` label and add it again._"
             echo
             cat out/agent_test_writer_output.md
           } > comment.md
@@ -240,4 +240,4 @@ jobs:
         run: |
           gh issue comment "$ISSUE" --body "The test writer agent failed (or changed files outside the test folders, which is not allowed). Details: $RUN_URL
 
-          To retry, remove the \`agent-ready\` label and add it again."
+          To retry, remove the \`implementation-ready\` label and add it again."

@@ -14,7 +14,7 @@ name: agent_developer
 #       types: [labeled]
 #   jobs:
 #     develop:
-#       if: github.event.label.name == 'agent-ready'
+#       if: github.event.label.name == 'implementation-ready'
 #       permissions:
 #         contents: write
 #         issues: write
@@ -77,9 +77,19 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}  # the calling repository
     steps:
+      - name: Find the issue branch (the test writer pushes its tests there)
+        id: branch
+        run: |
+          if gh api "repos/$GH_REPO/branches/agent/issue-$ISSUE" --silent 2>/dev/null; then
+            echo "ref=agent/issue-$ISSUE" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out the calling repository (the agent works in it)
         uses: actions/checkout@v4
         with:
+          ref: ${{ steps.branch.outputs.ref }}
           path: repo
           persist-credentials: false  # the agent gets the token through gh, not .git/config
 
@@ -103,6 +113,7 @@ jobs:
           issue_number: ${{ inputs.issue_number }}
           docker_image: ${{ inputs.agent_image }}
           workspace: repo
+          with_comments: "true"
           output_file: ${{ runner.temp }}/agent_developer_output.md
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
@@ -124,7 +135,7 @@ jobs:
         run: |
           gh issue comment "$ISSUE" --body "The developer agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-          To retry, remove the \`agent-ready\` label and add it again."
+          To retry, remove the \`implementation-ready\` label and add it again."
 
   review:
     needs: develop

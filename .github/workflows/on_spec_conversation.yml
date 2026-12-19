@@ -50,7 +50,7 @@ jobs:
   # The spec planner posted the final specification: close the conversation and hand the issue over.
   # Labels added with GITHUB_TOKEN do not start other workflows, so a workflow that listens for `plan-ready`
   # starts only when a person adds the label, not from this step.
-  hand_off:
+  mark_plan_ready:
     needs: plan
     if: needs.plan.outputs.final_spec == 'true'
     runs-on: ubuntu-latest

@@ -23,14 +23,14 @@ jobs:
     if: >-
       (github.event_name == 'issues'
         && github.event.label.name == 'spec'
-        && !contains(github.event.issue.labels.*.name, 'agent-ready')
+        && !contains(github.event.issue.labels.*.name, 'implementation-ready')
         && !contains(github.event.issue.labels.*.name, 'plan-ready')
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
       || (github.event_name == 'issue_comment'
         && !github.event.issue.pull_request
         && github.event.comment.user.type != 'Bot'
         && contains(github.event.issue.labels.*.name, 'spec')
-        && !contains(github.event.issue.labels.*.name, 'agent-ready')
+        && !contains(github.event.issue.labels.*.name, 'implementation-ready')
         && !contains(github.event.issue.labels.*.name, 'plan-ready')
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     # One spec planner run per issue at a time, so replies do not race. On the job (not the

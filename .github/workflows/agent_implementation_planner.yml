@@ -120,12 +120,12 @@ jobs:
           {
             echo "## Implementation plan"
             echo
-            echo "_Written by the implementation planner agent. The developer agent follows it when you add \`agent-ready\`. To change it, comment with your feedback, then add the \`plan-ready\` label again._"
+            echo "_Written by the implementation planner agent. When you add \`implementation-ready\`, the test writer agent writes tests from it and the developer agent implements it. To change it, comment with your feedback, then add the \`plan-ready\` label again._"
             echo
             cat "$OUTPUT"
           } > "$RUNNER_TEMP/comment.md"
           gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
-          # The plan is posted, so planning is over: the next label (agent-ready) is added by a person.
+          # The plan is posted, so planning is over: the next label (implementation-ready) is added by a person.
           gh issue edit "$ISSUE" --remove-label plan-ready
           gh issue edit "$ISSUE" --remove-label needs-info 2>/dev/null || true
 

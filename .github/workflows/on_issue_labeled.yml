@@ -1,14 +1,29 @@
 name: on_issue_labeled
 
-# A maintainer adds the "agent-ready" label: the developer agent implements the issue and opens a PR.
+# A maintainer adds the "implementation-ready" label after reading the implementation plan: the test writer
+# agent writes tests on agent/issue-<n>, then the developer agent implements the issue on that branch and opens
+# a PR. When the test writer stops, the developer does not start.
 # Only people with triage or write access can add labels, so strangers cannot start it.
 on:
   issues:
     types: [labeled]
 
 jobs:
+  tests:
+    if: github.event.label.name == 'implementation-ready'
+    permissions:
+      contents: write
+      issues: write
+      packages: read
+    uses: ./.github/workflows/agent_test_writer.yml
+    with:
+      issue_number: ${{ github.event.issue.number }}
+      hermes_model: ${{ vars.HERMES_MODEL }}
+    secrets: inherit
+
   develop:
-    if: github.event.label.name == 'agent-ready'
+    needs: tests
+    if: needs.tests.outputs.written == 'true'
     permissions:
       contents: write
       issues: write

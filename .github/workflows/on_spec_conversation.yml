@@ -10,7 +10,7 @@ name: on_spec_conversation
 # When the spec planner posts the final specification, it hands the issue over: this workflow copies the
 # specification into the issue description, adds the `plan-ready` label, removes the `spec` label and starts the
 # implementation planner. The conversation is then over.
-# To change the specification afterwards, remove `plan-ready`, add `spec` again, wait for the reply and then comment.
+# To change the specification afterwards, add `spec` again (after removing `plan-ready` if it is still there), wait for the reply and then comment.
 # (Commenting right away would start a second reply, because both events start the agent.)
 on:
   issues:

@@ -4,6 +4,7 @@
     "allow": [
       "Bash(python manage.py:*)",
       "Bash(python -m:*)",
+      "Bash(python3 -m:*)",
       "Bash(uv run:*)",
       "Bash(uv venv:*)",
       "Bash(uv pip install:*)",

@@ -7,8 +7,8 @@ name: on_spec_conversation
 # The issue form adds the `spec` label for anyone who opens an issue, so the first reply is only posted when the
 # issue was opened by someone with write access. For an issue opened by anyone else, a person with write access
 # starts the conversation by commenting on it, once the issue has the `spec` label.
-# When the spec planner posts the final specification, it hands the issue over: this workflow adds the
-# `plan-ready` label and removes the `spec` label. The conversation is then over: the issue carries the final
+# When the spec planner posts the final specification, it hands the issue over: this workflow copies the
+# specification into the issue description, adds the `plan-ready` label and removes the `spec` label. The conversation is then over: the issue carries the final
 # specification and is ready for the implementation planner, which picks it up from the `plan-ready` label.
 # To change the specification afterwards, remove `plan-ready` and add `spec` again.
 on:
@@ -65,6 +65,31 @@ jobs:
         run: |
           gh label create plan-ready --color 0e8a16 \
             --description "Final spec is ready, next: implementation planning" 2>/dev/null || true
+
+      # The developer agent reads only the title and the body, so the specification has to be in the body.
+      # Only the bot's own comments count: anyone can post a comment with a "## Final spec" heading.
+      - name: Copy the final specification into the issue description
+        run: |
+          gh api "repos/$GH_REPO/issues/$ISSUE/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | @json' > comments.jsonl
+          gh issue view "$ISSUE" --json body --jq .body > body.md
+          python3 - <<'PY'
+          import json, re
+          spec = None
+          for line in open("comments.jsonl", encoding="utf-8"):
+              text = json.loads(line)["body"].replace("\r\n", "\n")
+              found = re.search(r"^## Final spec.*", text, flags=re.M | re.S)
+              if found:  # the newest one wins
+                  spec = re.split(r"^---[ \t]*$", found.group(0), flags=re.M)[0].strip()
+          if spec is None:
+              raise SystemExit("no final specification found in the bot's comments")
+          body = open("body.md", encoding="utf-8").read().replace("\r\n", "\n")
+          # A revised specification replaces the earlier block instead of being added below it.
+          body = re.sub(r"<!-- final-spec:start -->.*?<!-- final-spec:end -->", "", body, flags=re.S).strip()
+          block = f"<!-- final-spec:start -->\n{spec}\n<!-- final-spec:end -->"
+          open("new_body.md", "w", encoding="utf-8").write(f"{body}\n\n{block}\n".lstrip())
+          PY
+          gh issue edit "$ISSUE" --body-file new_body.md
 
       - name: Close the conversation
         run: gh issue edit "$ISSUE" --add-label plan-ready --remove-label spec

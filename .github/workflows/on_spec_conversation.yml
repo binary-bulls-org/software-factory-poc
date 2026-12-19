@@ -81,7 +81,7 @@ jobs:
               text = json.loads(line)["body"].replace("\r\n", "\n")
               found = re.search(r"^## Final spec.*", text, flags=re.M | re.S)
               if found:  # the newest one wins
-                  spec = re.split(r"^---[ \t]*$", found.group(0), flags=re.M)[0].strip()
+                  spec = found.group(0).split("<!-- end of spec -->")[0].strip()
           if spec is None:
               raise SystemExit("no final specification found in the bot's comments")
           body = open("body.md", encoding="utf-8").read().replace("\r\n", "\n")

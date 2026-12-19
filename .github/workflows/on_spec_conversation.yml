@@ -93,3 +93,8 @@ jobs:
 
       - name: Close the conversation
         run: gh issue edit "$ISSUE" --add-label plan-ready --remove-label spec
+
+      - name: Report failure on the issue
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE" --body "Could not hand this issue over to implementation planning. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

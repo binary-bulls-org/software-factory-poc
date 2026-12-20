@@ -9,6 +9,10 @@
   post.py set-spec-body --issue N
       Put the latest final specification of the spec planner (from the factory's own comments) into the
       issue description, between <!-- final-spec:start --> and <!-- final-spec:end -->.
+  post.py pull-request --issue N --branch B --result FILE [--label L]
+      Open a draft pull request from B into the default branch, with the title and body from the developer's
+      result and "Closes #N", labelled L; if B already has an open pull request, only add the label. Writes
+      pr_number and pr_url to the step outputs.
 
 Runs on the runner with GH_TOKEN (and GH_REPO) set; never inside the agent container.
 """
@@ -17,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -91,6 +96,45 @@ def cmd_set_spec_body(args: argparse.Namespace) -> None:
     gh_with_body(["issue", "edit", str(args.issue)], new_body)
 
 
+def pr_body(body: str, issue: int) -> str:
+    """The pull request body, with "Closes #N" so the issue closes when the pull request is merged."""
+    body = (body or "").strip()
+    if not re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#{issue}\b", body, re.I):
+        body = f"{body}\n\nCloses #{issue}".lstrip()
+    return body
+
+
+def write_step_outputs(**values: str) -> None:
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as file:
+            file.writelines(f"{key}={value}\n" for key, value in values.items())
+
+
+def cmd_pull_request(args: argparse.Namespace) -> None:
+    data = contract.load_result(args.result)
+    result = data.get("result") or {}
+    title = " ".join(str(result.get("pr_title") or "").split())
+    if data.get("agent") != "developer" or data.get("status") != "done" or not title:
+        fail("the result is not a finished developer result with a pull request title")
+    open_prs = json.loads(gh("pr", "list", "--head", args.branch, "--state", "open", "--json", "number,url"))
+    if open_prs:
+        # A pull request for this branch exists already (e.g. a second run): the push above updated it.
+        number, url = open_prs[0]["number"], open_prs[0]["url"]
+        gh("pr", "edit", str(number), "--add-label", args.label)
+    else:
+        repo = [os.environ["GH_REPO"]] if os.environ.get("GH_REPO") else []
+        base = gh("repo", "view", *repo, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name").strip()
+        gh_with_body(
+            ["pr", "create", "--draft", "--base", base, "--head", args.branch, "--title", title, "--label", args.label],
+            pr_body(result.get("pr_body") or "", args.issue),
+        )
+        created = json.loads(gh("pr", "view", args.branch, "--json", "number,url"))
+        number, url = created["number"], created["url"]
+    write_step_outputs(pr_number=str(number), pr_url=url)
+    print(f"post: pull request #{number}: {url}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -111,6 +155,13 @@ def main() -> None:
     spec = commands.add_parser("set-spec-body", help="put the final specification into the issue description")
     spec.add_argument("--issue", type=int, required=True)
     spec.set_defaults(func=cmd_set_spec_body)
+
+    pull = commands.add_parser("pull-request", help="open (or update) the developer's draft pull request")
+    pull.add_argument("--issue", type=int, required=True)
+    pull.add_argument("--branch", required=True)
+    pull.add_argument("--result", type=Path, required=True)
+    pull.add_argument("--label", default="ready-for-review")
+    pull.set_defaults(func=cmd_pull_request)
 
     args = parser.parse_args()
     args.func(args)

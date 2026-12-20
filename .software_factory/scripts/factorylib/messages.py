@@ -12,13 +12,10 @@ import json
 import re
 import subprocess
 
-from factorylib import handoff
+from factorylib import access, handoff
 
 # The reviewer gets the diff in its message; longer diffs are cut (it can read the files in /workspace).
 MAX_DIFF_CHARS = 60_000
-
-# Anyone can comment on an issue of a public repository; only these people (and the factory) are read.
-TRUSTED_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 
 
 def gh_json(*args: str):
@@ -61,7 +58,7 @@ def linked_issue(pr: dict) -> int | None:
 
 def trusted(comment: dict) -> bool:
     """Whether a comment may reach an agent: the factory's own comments and people with write access."""
-    return handoff.is_bot(comment) or comment.get("authorAssociation") in TRUSTED_ASSOCIATIONS
+    return handoff.is_bot(comment) or access.has_write_access(handoff.comment_author(comment))
 
 
 def build_user_message(issue: dict) -> str:

@@ -106,3 +106,13 @@ def samples():
     import copy
 
     return copy.deepcopy(SAMPLES)
+
+
+@pytest.fixture(autouse=True)
+def permissions(monkeypatch):
+    """Stands in for the permission API: the logins listed here may write, everybody else only reads."""
+    from factorylib import access
+
+    writers = {"anna"}
+    monkeypatch.setattr(access, "permission", lambda login: "write" if login in writers else "read")
+    return writers

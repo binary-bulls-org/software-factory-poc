@@ -133,7 +133,6 @@ jobs:
           name: agent_reviewer_output
 
       - name: Check out the factory (scripts)
-        if: needs.review.result == 'success'
         uses: actions/checkout@v4
         with:
           repository: binary-bulls-org/software-factory-poc
@@ -148,10 +147,11 @@ jobs:
       - name: Report failure on the pull request
         if: needs.review.result != 'success' || failure()
         run: |
-          gh pr comment "$PR" --body "The reviewer agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-          To retry, remove the \`ready-for-review\` label and add it again."
+          python3 factory/.software_factory/scripts/post.py failure --pr "$PR" \
+            --what "The reviewer agent failed" --retry-label ready-for-review
 
       - name: Remove the ready-for-review label (adding it again starts a new review)
         if: always()
-        run: gh pr edit "$PR" --remove-label ready-for-review || true
+        # Only clean-up: if it fails (e.g. GitHub does not answer), the review is still posted, so it must not
+        # turn the job red.
+        run: python3 factory/.software_factory/scripts/post.py labels --pr "$PR" --remove ready-for-review || true

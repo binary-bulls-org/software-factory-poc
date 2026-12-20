@@ -4,9 +4,8 @@ name: agent_test_writer
 # the implementation plan that the implementation planner agent (agent_implementation_planner.yml)
 # posted on it. A trusted step then commits them on the branch agent/issue-<n> and pushes it. Then a
 # comment on the issue says which tests were written, where they are (branch, commit, changed files) and
-# how to run them, and the issue gets the "implementer-ready" label: the issue has a plan and tests and
-# is ready for implementation. Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise
-# Hermes on OpenRouter.
+# how to run them. Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on
+# OpenRouter.
 #
 # The agent holds no GitHub token: it only changes files (with .git read-only). The commit and push
 # step (publish_changes.py) refuses changes outside test_paths, and a separate job posts the report.
@@ -163,8 +162,6 @@ jobs:
       issues: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      URL: ${{ github.server_url }}/${{ github.repository }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/download-artifact@v4
         if: needs.write.result == 'success'
@@ -173,7 +170,6 @@ jobs:
           path: out
 
       - name: Check out the factory (scripts)
-        if: needs.write.result == 'success'
         uses: actions/checkout@v4
         with:
           repository: binary-bulls-org/software-factory-poc
@@ -181,25 +177,14 @@ jobs:
           path: factory
           persist-credentials: false
 
-      # The branch, commit and files come from git (the workflow checked them), the rest from the agent's result,
+      # Where the tests are (branch, commit, files) comes from the push step, the rest from the agent's result,
       # which also stays hidden in the comment for the developer.
-      - name: Post the test report and label the issue implementer-ready
+      - name: Post the test report
         if: needs.write.result == 'success' && needs.write.outputs.written == 'true'
         run: |
-          start=$(cat out/start_sha); head=$(cat out/head_sha)
-          {
-            echo "- **Branch:** [\`$BRANCH\`]($URL/tree/$BRANCH), commit [\`${head:0:7}\`]($URL/commit/$head)"
-            echo "- **Changes:** [${start:0:7}...${head:0:7}]($URL/compare/$start...$head)"
-            echo "- **Files:**"
-            # shellcheck disable=SC2016  # the backticks are Markdown code spans, not a command
-            sed 's/.*/  - `&`/' out/files
-          } > where.md
-          gh label create implementer-ready --color 0e8a16 \
-            --description "The issue has a plan and tests and is ready for implementation" 2>/dev/null || true
           python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" \
-            --result out/agent_test_writer_result.json --before where.md \
+            --result out/agent_test_writer_result.json --pushed-commit-info out \
             --title "## Tests written" --note "Written by the test writer agent from the implementation plan above."
-          gh issue edit "$ISSUE" --add-label implementer-ready
 
       - name: Post why the agent stopped
         if: needs.write.result == 'success' && needs.write.outputs.written == 'false'
@@ -212,6 +197,5 @@ jobs:
       - name: Report failure on the issue
         if: needs.write.result != 'success' || failure()
         run: |
-          gh issue comment "$ISSUE" --body "The test writer agent failed (or changed files outside the test folders, which is not allowed). Details: $RUN_URL
-
-          To retry, remove the \`implementation-ready\` label and add it again."
+          python3 factory/.software_factory/scripts/post.py failure --issue "$ISSUE" --retry-label implementation-ready \
+            --what "The test writer agent failed (or changed files outside the test folders, which is not allowed)"

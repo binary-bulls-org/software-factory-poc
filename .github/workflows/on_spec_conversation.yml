@@ -69,11 +69,6 @@ jobs:
           path: factory
           persist-credentials: false
 
-      - name: Make sure the plan-ready label exists
-        run: |
-          gh label create plan-ready --color 0e8a16 \
-            --description "Final spec is ready, next: implementation planning" 2>/dev/null || true
-
       # The developer agent reads only the title and the body, so the specification has to be in the body.
       # It is taken from the spec planner's result hidden in the factory's own comment, never from text that
       # anyone could post (see factorylib/handoff.py). A revised specification replaces the earlier one.
@@ -81,12 +76,13 @@ jobs:
         run: python3 factory/.software_factory/scripts/post.py set-spec-body --issue "$ISSUE"
 
       - name: Close the conversation
-        run: gh issue edit "$ISSUE" --add-label plan-ready --remove-label spec
+        run: python3 factory/.software_factory/scripts/post.py labels --issue "$ISSUE" --add plan-ready --remove spec
 
       - name: Report failure on the issue
         if: failure()
         run: |
-          gh issue comment "$ISSUE" --body "Could not hand this issue over to implementation planning. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          python3 factory/.software_factory/scripts/post.py failure --issue "$ISSUE" \
+            --what "Could not hand this issue over to implementation planning"
 
   implementation_plan:
     needs: mark_plan_ready

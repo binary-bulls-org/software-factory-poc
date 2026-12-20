@@ -78,6 +78,15 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}  # the calling repository
     steps:
+      # First, so that post.py (which reports failures) is there even when a later step fails.
+      - name: Check out the factory (scripts and prompts)
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+
       - name: Find the issue branch (the test writer pushes its tests there)
         id: branch
         run: |
@@ -93,19 +102,6 @@ jobs:
           ref: ${{ steps.branch.outputs.ref }}
           path: repo
           persist-credentials: false  # the agent gets the token through gh, not .git/config
-
-      - name: Check out the factory (scripts and prompts)
-        uses: actions/checkout@v4
-        with:
-          repository: binary-bulls-org/software-factory-poc
-          ref: ${{ inputs.factory_ref }}
-          path: factory
-          persist-credentials: false
-
-      - name: Make sure the ready-for-review label exists
-        run: |
-          gh label create ready-for-review --color 0e8a16 \
-            --description "Starts the reviewer agent" 2>/dev/null || true
 
       - name: Run developer agent
         id: agent  # outputs.status: done or stopped (.software_factory/agents/developer/contract.json)
@@ -138,17 +134,14 @@ jobs:
 
       - name: Post summary
         env:
-          PR_URL: ${{ steps.pr.outputs.pr_url }}
-        run: |
-          if [ -n "$PR_URL" ]; then echo "**Draft pull request:** $PR_URL" > pr.md; else : > pr.md; fi
-          python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT" --before pr.md
+          PR_URL: ${{ steps.pr.outputs.pr_url }}  # empty when the developer stopped
+        run: python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT" --pr-url "$PR_URL"
 
       - name: Report failure on the issue
         if: failure()
         run: |
-          gh issue comment "$ISSUE" --body "The developer agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-          To retry, remove the \`implementation-ready\` label and add it again."
+          python3 factory/.software_factory/scripts/post.py failure --issue "$ISSUE" \
+            --what "The developer agent failed" --retry-label implementation-ready
 
   review:
     needs: develop

@@ -44,6 +44,7 @@ def embed(markdown: str, result: dict) -> str:
 
 
 def _decode(payload: str) -> dict | None:
+    """The result in a block's base64 payload, or None when it is not a valid factory result."""
     try:
         data = json.loads(base64.b64decode("".join(payload.split()), validate=True).decode("utf-8"))
     except (binascii.Error, UnicodeDecodeError, ValueError):
@@ -69,6 +70,7 @@ def comment_author(comment: dict) -> str:
 
 
 def is_bot(comment: dict) -> bool:
+    """Whether a comment was written by the factory itself (the github-actions bot)."""
     return comment_author(comment) in BOT_LOGINS
 
 

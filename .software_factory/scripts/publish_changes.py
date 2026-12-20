@@ -45,12 +45,14 @@ BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 
 def fail(message: str) -> None:
+    """Stop with an error message (shown in the workflow log)."""
     print(f"publish_changes: {message}", file=sys.stderr)
     sys.exit(1)
 
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
     # No hooks and no fsmonitor, whatever the configuration says.
+    """Run a git command in the checkout, with hooks and fsmonitor turned off; stop if it fails."""
     cmd = ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if check and result.returncode != 0:
@@ -66,6 +68,7 @@ def stage(repo: Path) -> list[str]:
 
 
 def check_paths(files: list[str], allow: list[str], forbid: list[str]) -> None:
+    """Stop if nothing changed, if a file is outside the allowed folders, or if one is in a forbidden folder."""
     if not files:
         fail("the agent reported changes, but no file changed")
     if allow:
@@ -94,6 +97,7 @@ def publish(repo: Path, branch: str, message: str, allow: list[str], forbid: lis
 
 
 def main() -> None:
+    """Read the command line, commit and push, and write the outputs."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path, required=True, help="the checkout the agent worked in")
     parser.add_argument("--branch", required=True, help="the branch to push to, e.g. agent/issue-4")

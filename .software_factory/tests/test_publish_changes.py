@@ -51,6 +51,7 @@ def test_commits_and_pushes_test_files_but_not_caches(monkeypatch, repos, tmp_pa
     assert "tests/test_new.py" in remote_files(remote, "agent/issue-4")
     assert not any("__pycache__" in f or ".venv" in f for f in remote_files(remote, "agent/issue-4"))
     assert (out / "files").read_text() == "tests/test_new.py\n"
+    assert (out / "branch").read_text() == "agent/issue-4\n"
     head = run("git", "--git-dir", str(remote), "rev-parse", "agent/issue-4")
     assert (out / "head_sha").read_text().strip() == head
     log = run("git", "--git-dir", str(remote), "log", "-1", "--format=%an|%s", "agent/issue-4")

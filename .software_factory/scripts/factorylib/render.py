@@ -278,6 +278,29 @@ def render_reviewer(result: dict, status: str) -> str:
     ])
 
 
+# --- Facts from the workflow (not from an agent) ---------------------------------------------------------
+
+
+def render_pushed_commit(repo_url: str, branch: str, start: str, head: str, files: list[str]) -> str:
+    """Where a pushed change is, with links (start and head are commit hashes, before and after the push):
+
+        - **Branch:** [`agent/issue-4`](https://github.com/o/r/tree/agent/issue-4), commit [`a1b2c3d`](...)
+        - **Changes:** [1234567...a1b2c3d](https://github.com/o/r/compare/1234567...a1b2c3d)
+        - **Files:**
+          - `tests/test_export.py`
+    """
+    short_start = start[:7]
+    short_head = head[:7]
+    lines = [
+        f"- **Branch:** [`{branch}`]({repo_url}/tree/{branch}), commit [`{short_head}`]({repo_url}/commit/{head})",
+        f"- **Changes:** [{short_start}...{short_head}]({repo_url}/compare/{start}...{head})",
+        "- **Files:**",
+    ]
+    for file in files:
+        lines.append(f"  - `{file}`")
+    return "\n".join(lines)
+
+
 # --- Which function renders which agent ------------------------------------------------------------------
 
 RENDERERS = {

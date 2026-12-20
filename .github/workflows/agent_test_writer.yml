@@ -2,13 +2,14 @@ name: agent_test_writer
 
 # Reusable workflow: the test writer agent writes tests for an issue of the CALLING repository from
 # the implementation plan that the implementation planner agent (agent_implementation_planner.yml)
-# posted on it, commits them on the branch agent/issue-<n> and pushes it. Then a comment on the issue says which tests were written,
-# where they are (branch, commit, changed files) and how to run them, and the issue gets the
-# "implementer-ready" label: the issue has a plan and tests and is ready for implementation.
-# Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
+# posted on it. A trusted step then commits them on the branch agent/issue-<n> and pushes it. Then a
+# comment on the issue says which tests were written, where they are (branch, commit, changed files) and
+# how to run them, and the issue gets the "implementer-ready" label: the issue has a plan and tests and
+# is ready for implementation. Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise
+# Hermes on OpenRouter.
 #
-# The agent runs in a job whose token can push but not comment or label; a separate job posts the
-# report. The push is rejected (the workflow fails) when it changes files outside test_paths.
+# The agent holds no GitHub token: it only changes files (with .git read-only). The commit and push
+# step (publish_changes.py) refuses changes outside test_paths, and a separate job posts the report.
 #
 #   jobs:
 #     plan:
@@ -81,7 +82,7 @@ jobs:
   write:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:  # this token is handed to the agent: it can push, but not comment or label
+    permissions:  # used by the trusted steps only (never handed to the agent): push, but not comment or label
       contents: write
       issues: read
       packages: read
@@ -120,10 +121,8 @@ jobs:
           path: factory
           persist-credentials: false
 
-      - name: Prepare the output folder and remember the start commit
-        run: |
-          mkdir -p "$RUNNER_TEMP/out"
-          git -C repo rev-parse HEAD > "$RUNNER_TEMP/out/start_sha"
+      - name: Prepare the output folder
+        run: mkdir -p "$RUNNER_TEMP/out"
 
       - name: Run test writer agent
         id: agent  # outputs.status: tests_written or blocked (.software_factory/schemas/test_writer.json)
@@ -138,31 +137,13 @@ jobs:
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           hermes_model: ${{ inputs.hermes_model }}
 
-      - name: Check the pushed tests (only test_paths may change)
+      # The agent has no GitHub token: this trusted step commits its tests and pushes them. Nothing is pushed
+      # when no file changed or when a file outside test_paths changed. Writes start_sha, head_sha and files.
+      - name: Commit and push the tests (only test_paths may change)
         if: steps.agent.outputs.status == 'tests_written'
         run: |
-          start=$(cat "$RUNNER_TEMP/out/start_sha")
-          head=$(gh api "repos/$GH_REPO/branches/$BRANCH" --jq .commit.sha) || {
-            echo "The agent reported tests but $BRANCH was not pushed."; exit 1; }
-          if [ "$head" = "$start" ]; then
-            echo "The agent reported tests but pushed no new commit to $BRANCH."; exit 1
-          fi
-          gh api "repos/$GH_REPO/compare/$start...$head" --jq '.files[].filename' > "$RUNNER_TEMP/out/files"
-          outside=""
-          while read -r file; do
-            allowed=""
-            for prefix in $TEST_PATHS; do
-              case "$file" in "$prefix"*) allowed=1 ;; esac
-            done
-            [ -n "$allowed" ] || outside="$outside $file"
-          done < "$RUNNER_TEMP/out/files"
-          if [ -n "$outside" ]; then
-            echo "The agent changed files outside '$TEST_PATHS':$outside"
-            echo "$outside" > "$RUNNER_TEMP/out/outside"
-            exit 1
-          fi
-          echo "$head" > "$RUNNER_TEMP/out/head_sha"
-          echo "Pushed $BRANCH at $head:"; cat "$RUNNER_TEMP/out/files"
+          python3 factory/.software_factory/scripts/publish_changes.py --repo repo --branch "$BRANCH" \
+            --message "test: add tests for #$ISSUE" --allow "$TEST_PATHS" --out-dir "$RUNNER_TEMP/out"
 
       - uses: actions/upload-artifact@v4
         if: always()

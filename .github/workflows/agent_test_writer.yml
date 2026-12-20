@@ -86,7 +86,7 @@ jobs:
       issues: read
       packages: read
     outputs:
-      written: ${{ steps.status.outputs.written }}
+      written: ${{ steps.agent.outputs.status == 'tests_written' }}
     concurrency:
       group: agent_test_writer-${{ github.repository }}-${{ inputs.issue_number }}
       cancel-in-progress: false
@@ -126,32 +126,20 @@ jobs:
           git -C repo rev-parse HEAD > "$RUNNER_TEMP/out/start_sha"
 
       - name: Run test writer agent
+        id: agent  # outputs.status: tests_written or blocked (.software_factory/schemas/test_writer.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: test_writer
           issue_number: ${{ inputs.issue_number }}
           docker_image: ${{ inputs.agent_image }}
           with_comments: "true"
-          output_file: ${{ runner.temp }}/out/agent_test_writer_output.md
+          output_file: ${{ runner.temp }}/out/agent_test_writer_result.json
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           hermes_model: ${{ inputs.hermes_model }}
 
-      - name: Read the report status
-        id: status
-        run: |
-          status=$(grep -m1 -oiE '^\*\*Status:\*\*[[:space:]]*(tests-written|blocked)' "$OUTPUT" \
-            | sed -E 's/.*\*\*[[:space:]]*//' | tr '[:upper:]' '[:lower:]' || true)
-          case "$status" in
-            tests-written) echo "written=true" >> "$GITHUB_OUTPUT" ;;
-            blocked) echo "written=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "The agent output has no '**Status:** tests-written' or '**Status:** blocked' line."; exit 1 ;;
-          esac
-          echo "$status" > "$RUNNER_TEMP/out/status"
-          echo "Report status: $status"
-
       - name: Check the pushed tests (only test_paths may change)
-        if: steps.status.outputs.written == 'true'
+        if: steps.agent.outputs.status == 'tests_written'
         run: |
           start=$(cat "$RUNNER_TEMP/out/start_sha")
           head=$(gh api "repos/$GH_REPO/branches/$BRANCH" --jq .commit.sha) || {
@@ -190,6 +178,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read  # check out the factory scripts
       issues: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -202,38 +191,42 @@ jobs:
           name: agent_test_writer_output
           path: out
 
+      - name: Check out the factory (scripts)
+        if: needs.write.result == 'success'
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+
+      # The branch, commit and files come from git (the workflow checked them), the rest from the agent's result,
+      # which also stays hidden in the comment for the developer.
       - name: Post the test report and label the issue implementer-ready
         if: needs.write.result == 'success' && needs.write.outputs.written == 'true'
         run: |
           start=$(cat out/start_sha); head=$(cat out/head_sha)
           {
-            echo "## Tests written"
-            echo
-            echo "_Written by the test writer agent from the implementation plan above._"
-            echo
             echo "- **Branch:** [\`$BRANCH\`]($URL/tree/$BRANCH), commit [\`${head:0:7}\`]($URL/commit/$head)"
             echo "- **Changes:** [${start:0:7}...${head:0:7}]($URL/compare/$start...$head)"
             echo "- **Files:**"
+            # shellcheck disable=SC2016  # the backticks are Markdown code spans, not a command
             sed 's/.*/  - `&`/' out/files
-            echo
-            cat out/agent_test_writer_output.md
-          } > comment.md
+          } > where.md
           gh label create implementer-ready --color 0e8a16 \
             --description "The issue has a plan and tests and is ready for implementation" 2>/dev/null || true
-          gh issue comment "$ISSUE" --body-file comment.md
+          python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" \
+            --result out/agent_test_writer_result.json --before where.md \
+            --title "## Tests written" --note "Written by the test writer agent from the implementation plan above."
           gh issue edit "$ISSUE" --add-label implementer-ready
 
       - name: Post why the agent stopped
         if: needs.write.result == 'success' && needs.write.outputs.written == 'false'
         run: |
-          {
-            echo "## Tests not written"
-            echo
-            echo "_The test writer agent stopped. Fix what it asks for, then remove the \`implementation-ready\` label and add it again._"
-            echo
-            cat out/agent_test_writer_output.md
-          } > comment.md
-          gh issue comment "$ISSUE" --body-file comment.md
+          python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" \
+            --result out/agent_test_writer_result.json \
+            --title "## Tests not written" \
+            --note "The test writer agent stopped. Fix what it asks for, then remove the \`implementation-ready\` label and add it again."
 
       - name: Report failure on the issue
         if: needs.write.result != 'success' || failure()

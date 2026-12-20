@@ -18,7 +18,7 @@ inputs:
     description: "Repo checkout to mount."
     default: repo # assuming that the workspace repository is already mounted in the VM under the "repo" path.
   output_file:
-    description: "File to write the agent output to."
+    description: "File to write the agent result to (JSON for agents with a contract in .software_factory/schemas/)."
     required: true
   with_comments:
     description: "Whether to give the agent the issue's comments"
@@ -32,6 +32,11 @@ inputs:
   hermes_model:
     description: "Name of a model that will be used with Openrouter API key and Hermes."
     required: false
+
+outputs:
+  status:
+    description: "The status from the agent's result, one of the values its contract allows (empty for an agent without a contract)."
+    value: ${{ steps.agent.outputs.status }}
 
 runs:
   using: composite  # GitHub action consisted of multiple steps.
@@ -56,6 +61,7 @@ runs:
         docker pull "$DOCKER_IMAGE"
 
     - name: Run ${{ inputs.agent }} agent
+      id: agent  # run_agent.py writes status=... to this step's outputs
       shell: bash
       # Load credentials and model info into env variables
       # so run_agent.py can access them.

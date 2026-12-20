@@ -6,7 +6,8 @@ name: agent_implementation_planner
 # "needs-info" label. Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise
 # Hermes on OpenRouter.
 #
-# The agent only reads the repository and returns text (no GitHub token); this job posts it.
+# The agent only reads the repository and returns its result as JSON (no GitHub token); this job posts it,
+# rendered, with the result hidden in the comment for the test writer and the developer.
 # The "ready" output says whether a plan was posted, so a caller can run the test writer next:
 # agent_plan_and_tests.yml does that.
 #
@@ -67,7 +68,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
-      ready: ${{ steps.status.outputs.ready }}
+      ready: ${{ steps.agent.outputs.status == 'ready' }}
     concurrency:
       group: agent_implementation_planner-${{ github.repository }}-${{ inputs.issue_number }}
       cancel-in-progress: false
@@ -91,57 +92,37 @@ jobs:
           persist-credentials: false
 
       - name: Run implementation planner agent
+        id: agent  # outputs.status: ready or needs_info (.software_factory/schemas/implementation_planner.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: implementation_planner
           issue_number: ${{ inputs.issue_number }}
           docker_image: ${{ inputs.agent_image }}
           with_comments: "true"
-          output_file: ${{ runner.temp }}/agent_implementation_planner_output.md
+          output_file: ${{ runner.temp }}/agent_implementation_planner_result.json
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           hermes_model: ${{ inputs.hermes_model }}
 
-      - name: Read the plan status
-        id: status
-        run: |
-          status=$(grep -m1 -oiE '^\*\*Status:\*\*[[:space:]]*(ready|needs-info)' "$OUTPUT" \
-            | sed -E 's/.*\*\*[[:space:]]*//' | tr '[:upper:]' '[:lower:]' || true)
-          case "$status" in
-            ready) echo "ready=true" >> "$GITHUB_OUTPUT" ;;
-            needs-info) echo "ready=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "The agent output has no '**Status:** ready' or '**Status:** needs-info' line."; exit 1 ;;
-          esac
-          echo "Plan status: $status"
-
+      # The comment carries the plan as data too, hidden: the test writer and the developer read it from there.
       - name: Post the plan
-        if: steps.status.outputs.ready == 'true'
+        if: steps.agent.outputs.status == 'ready'
         run: |
-          {
-            echo "## Implementation plan"
-            echo
-            echo "_Written by the implementation planner agent. When you add \`implementation-ready\`, the test writer agent writes tests from it and the developer agent implements it. To change it, comment with your feedback, then add the \`plan-ready\` label again._"
-            echo
-            cat "$OUTPUT"
-          } > "$RUNNER_TEMP/comment.md"
-          gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
+          python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT" \
+            --title "## Implementation plan" \
+            --note "Written by the implementation planner agent. When you add \`implementation-ready\`, the test writer agent writes tests from it and the developer agent implements it. To change it, comment with your feedback, then add the \`plan-ready\` label again."
           # The plan is posted, so planning is over: the next label (implementation-ready) is added by a person.
           gh issue edit "$ISSUE" --remove-label plan-ready
           gh issue edit "$ISSUE" --remove-label needs-info 2>/dev/null || true
 
       - name: Post the questions
-        if: steps.status.outputs.ready == 'false'
+        if: steps.agent.outputs.status == 'needs_info'
         run: |
-          {
-            echo "## Questions before planning"
-            echo
-            echo "_The implementation planner agent needs answers before it can plan this issue. Answer in a comment, then add the \`plan-ready\` label again._"
-            echo
-            cat "$OUTPUT"
-          } > "$RUNNER_TEMP/comment.md"
           gh label create needs-info --color d876e3 \
             --description "An agent needs answers from a maintainer" 2>/dev/null || true
-          gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
+          python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT" \
+            --title "## Questions before planning" \
+            --note "The implementation planner agent needs answers before it can plan this issue. Answer in a comment, then add the \`plan-ready\` label again."
           gh issue edit "$ISSUE" --add-label needs-info --remove-label plan-ready
 
       - name: Report failure on the issue

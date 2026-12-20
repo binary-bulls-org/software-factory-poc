@@ -53,6 +53,10 @@ on:
         required: false
       OPENROUTER_API_KEY:
         required: false
+    outputs:
+      status:
+        description: "The verdict: 'approve' or 'changes_requested' (empty when the review failed)"
+        value: ${{ jobs.review.outputs.status }}
 
 permissions:
   contents: read
@@ -73,6 +77,8 @@ jobs:
       issues: read
       pull-requests: read
       packages: read
+    outputs:
+      status: ${{ steps.agent.outputs.status }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -92,12 +98,13 @@ jobs:
           persist-credentials: false
 
       - name: Run reviewer agent
+        id: agent  # outputs.status: approve or changes_requested (.software_factory/schemas/reviewer.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: reviewer
           pr_number: ${{ inputs.pr_number }}
           docker_image: ${{ inputs.agent_image }}
-          output_file: ${{ runner.temp }}/agent_reviewer_output.md
+          output_file: ${{ runner.temp }}/agent_reviewer_result.json
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           hermes_model: ${{ inputs.hermes_model }}
@@ -105,7 +112,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: agent_reviewer_output
-          path: ${{ runner.temp }}/agent_reviewer_output.md
+          path: ${{ runner.temp }}/agent_reviewer_result.json
           retention-days: 14
 
   post:
@@ -114,6 +121,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read  # check out the factory scripts
       pull-requests: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -123,9 +131,18 @@ jobs:
         with:
           name: agent_reviewer_output
 
+      - name: Check out the factory (scripts)
+        if: needs.review.result == 'success'
+        uses: actions/checkout@v4
+        with:
+          repository: binary-bulls-org/software-factory-poc
+          ref: ${{ inputs.factory_ref }}
+          path: factory
+          persist-credentials: false
+
       - name: Post review
         if: needs.review.result == 'success'
-        run: gh pr review "$PR" --comment --body-file agent_reviewer_output.md
+        run: python3 factory/.software_factory/scripts/post.py review --pr "$PR" --result agent_reviewer_result.json
 
       - name: Report failure on the pull request
         if: needs.review.result != 'success' || failure()

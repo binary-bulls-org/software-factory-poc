@@ -56,41 +56,29 @@ jobs:
     if: needs.plan.outputs.final_spec == 'true'
     runs-on: ubuntu-latest
     permissions:
+      contents: read  # check out the factory scripts
       issues: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       ISSUE: ${{ github.event.issue.number }}
     steps:
+      - name: Check out the factory (scripts)
+        uses: actions/checkout@v4
+        with:
+          path: factory
+          persist-credentials: false
+
       - name: Make sure the plan-ready label exists
         run: |
           gh label create plan-ready --color 0e8a16 \
             --description "Final spec is ready, next: implementation planning" 2>/dev/null || true
 
       # The developer agent reads only the title and the body, so the specification has to be in the body.
-      # Only the bot's own comments count: anyone can post a comment with a "## Final spec" heading.
+      # It is taken from the spec planner's result hidden in the factory's own comment, never from text that
+      # anyone could post (see factorylib/handoff.py). A revised specification replaces the earlier one.
       - name: Copy the final specification into the issue description
-        run: |
-          gh api "repos/$GH_REPO/issues/$ISSUE/comments" --paginate \
-            --jq '.[] | select(.user.login == "github-actions[bot]") | @json' > comments.jsonl
-          gh issue view "$ISSUE" --json body --jq .body > body.md
-          python3 - <<'PY'
-          import json, re
-          spec = None
-          for line in open("comments.jsonl", encoding="utf-8"):
-              text = json.loads(line)["body"].replace("\r\n", "\n")
-              found = re.search(r"^## Final spec.*", text, flags=re.M | re.S)
-              if found:  # the newest one wins
-                  spec = found.group(0).split("<!-- end of spec -->")[0].strip()
-          if spec is None:
-              raise SystemExit("no final specification found in the bot's comments")
-          body = open("body.md", encoding="utf-8").read().replace("\r\n", "\n")
-          # A revised specification replaces the earlier block instead of being added below it.
-          body = re.sub(r"<!-- final-spec:start -->.*?<!-- final-spec:end -->", "", body, flags=re.S).strip()
-          block = f"<!-- final-spec:start -->\n{spec}\n<!-- final-spec:end -->"
-          open("new_body.md", "w", encoding="utf-8").write(f"{body}\n\n{block}\n".lstrip())
-          PY
-          gh issue edit "$ISSUE" --body-file new_body.md
+        run: python3 factory/.software_factory/scripts/post.py set-spec-body --issue "$ISSUE"
 
       - name: Close the conversation
         run: gh issue edit "$ISSUE" --add-label plan-ready --remove-label spec

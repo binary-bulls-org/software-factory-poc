@@ -20,21 +20,20 @@ The issue (title, body and all comments, oldest first) is in the user message. T
 
 ## The running spec
 
-While there are open questions, end every reply that changes the picture with a section titled `**Spec so far**`, a short bullet list with these labels: Type, Goal, Behaviour, Acceptance criteria, Out of scope, Constraints, Open questions. Leave out a label when you know nothing about it yet. Rewrite the whole list each time so the latest comment always holds the current state.
+While there are open questions, return the status `asking` with your reply in `result.reply` and, whenever the picture changes, the whole current specification in `result.spec_so_far`: `type`, `goal`, `behaviour`, `acceptance_criteria`, `out_of_scope`, `constraints`, `open_questions`. Leave out what you know nothing about yet. Write it in full each time, so the latest reply always holds the current state; the factory shows it under your reply as "Spec so far".
 
-- **Type** is `bug` or `feature`. Guess it from the first message and correct it when the conversation shows otherwise. For a bug, Behaviour holds the steps to reproduce, the expected result and the actual result.
-- **Acceptance criteria** are short statements that someone could check with a test or by using the product, for example "exporting an empty report produces a CSV with only the header row". Write them as soon as you can, and refine them with each answer. Do not write vague ones such as "works well", "is fast", "is appropriate for X" or "no constraints are violated"; either turn them into something that can be checked or leave them out. Every item must be one that a person could mark as done or not done by looking at the result.
+- `type` is `bug` or `feature`. Guess it from the first message and correct it when the conversation shows otherwise. For a bug, `behaviour` holds the steps to reproduce, the expected result and the actual result.
+- `acceptance_criteria` are short statements that someone could check with a test or by using the product, for example "exporting an empty report produces a CSV with only the header row". Write them as soon as you can, and refine them with each answer. Do not write vague ones such as "works well", "is fast", "is appropriate for X" or "no constraints are violated"; either turn them into something that can be checked or leave them out. Every item must be one that a person could mark as done or not done by looking at the result.
 
 ## When the specification looks complete
 
-The specification is complete when there are no open questions and every acceptance criterion is concrete and checkable. Then:
+The specification is complete when there are no open questions and every acceptance criterion is concrete and checkable. Then return the status `final` with:
 
-1. Say so in one line. In this reply do not repeat `**Spec so far**`: the final specification replaces it.
-2. Write the final specification in one block, under the heading `## Final spec`, in this order: `Type`, `Goal` (1-2 sentences: what changes for the user, and why), `Acceptance criteria` (a checklist, `- [ ]` per item), `Out of scope`, `Assumptions` (choices made without a clear answer, or "None"). This block is meant to be copied into the issue description, so it must make sense on its own, without the conversation.
-3. After the block, write a line with exactly `<!-- end of spec -->` and then tell the person that the specification is complete and that the issue is marked `plan-ready` right after this reply, which hands it over to implementation planning. If they want to change something, they add the `spec` label again (after removing `plan-ready` if it is still there), wait for your reply and then comment with the change.
+1. `result.reply`: one line saying that the specification is complete and that the issue is marked `plan-ready` right after this reply, which hands it over to implementation planning. If they want to change something, they add the `spec` label again (after removing `plan-ready` if it is still there), wait for your reply and then comment with the change.
+2. `result.spec`: the final specification: `type`, `goal` (1-2 sentences: what changes for the user, and why), `acceptance_criteria`, `out_of_scope` and `assumptions` (choices made without a clear answer; an empty list when there are none). It is copied into the issue description, so it must make sense on its own, without the conversation.
 
-Do not add the label yourself, and do not start planning the implementation. If the person later changes their mind, go back to asking questions and write a new `## Final spec` when it is complete again.
+Do not add the label yourself, and do not start planning the implementation. If the person later changes their mind, go back to `asking` and return `final` again when the specification is complete.
 
 ## Output
 
-Output only the comment text in plain Markdown, nothing before or after it. Do not describe what you did or which tools you used. Never include secrets or the contents of environment variables.
+Return your answer as JSON (the factory checks the fields and renders them as your comment). `result.reply` is plain Markdown for the people: a few sentences plus the questions, no headings, and no specification in it (that has its own fields). `summary` is one line for the logs. Do not describe what you did or which tools you used. Never include secrets or the contents of environment variables.

@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Publish an agent's result on GitHub: one command per operation.
+
+  post.py comment --issue N --result FILE [--title T] [--note N] [--before FILE]
+      Comment on the issue: the title, the note, the Markdown in --before, the rendered result and the
+      hidden handoff block (factorylib/handoff.py), so later agents get the result as data.
+  post.py review --pr N --result FILE
+      Post the rendered result as a review comment on the pull request, with the handoff block.
+  post.py set-spec-body --issue N
+      Put the latest final specification of the spec planner (from the factory's own comments) into the
+      issue description, between <!-- final-spec:start --> and <!-- final-spec:end -->.
+
+Runs on the runner with GH_TOKEN (and GH_REPO) set; never inside the agent container.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from factorylib import contract, handoff, render
+
+# GitHub rejects comments, reviews and issue bodies longer than this.
+MAX_BODY = 65536
+
+SPEC_START = "<!-- final-spec:start -->"
+SPEC_END = "<!-- final-spec:end -->"
+
+
+def fail(message: str) -> None:
+    print(f"post: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def gh(*args: str) -> str:
+    result = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        fail(f"gh {args[0]} {args[1] if len(args) > 1 else ''} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def gh_with_body(args: list[str], body: str) -> None:
+    """Run a gh command that takes --body-file, with the body in a temporary file."""
+    if len(body) > MAX_BODY:
+        fail(f"the text is {len(body)} characters long, GitHub allows {MAX_BODY}")
+    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8", delete=False) as file:
+        file.write(body)
+        path = file.name
+    try:
+        gh(*args, "--body-file", path)
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+
+def comment_body(data: dict, title: str = "", note: str = "", before: str = "") -> str:
+    parts = [part.strip() for part in (title, f"_{note.strip()}_" if note.strip() else "", before, render.render(data))]
+    return handoff.embed("\n\n".join(part for part in parts if part), data)
+
+
+def replace_spec_block(body: str, spec_markdown: str) -> str:
+    """The issue body with the specification block replaced (or added at the end)."""
+    body = (body or "").replace("\r\n", "\n")
+    body = re.sub(re.escape(SPEC_START) + r".*?" + re.escape(SPEC_END), "", body, flags=re.S).strip()
+    block = f"{SPEC_START}\n{spec_markdown.strip()}\n{SPEC_END}"
+    return f"{body}\n\n{block}\n".lstrip()
+
+
+def cmd_comment(args: argparse.Namespace) -> None:
+    data = contract.load_result(args.result)
+    before = Path(args.before).read_text(encoding="utf-8") if args.before else ""
+    gh_with_body(["issue", "comment", str(args.issue)], comment_body(data, args.title, args.note, before))
+
+
+def cmd_review(args: argparse.Namespace) -> None:
+    data = contract.load_result(args.result)
+    gh_with_body(["pr", "review", str(args.pr), "--comment"], comment_body(data))
+
+
+def cmd_set_spec_body(args: argparse.Namespace) -> None:
+    issue = json.loads(gh("issue", "view", str(args.issue), "--json", "body,comments"))
+    # Only the factory's own comments are read (see handoff.results), so nobody can plant a specification.
+    data = handoff.latest_result(issue.get("comments") or [], "spec_planner", status="final")
+    if data is None or not (data.get("result") or {}).get("spec"):
+        fail("no final specification from the spec planner in the factory's comments")
+    new_body = replace_spec_block(issue.get("body") or "", render.render_spec(data["result"]["spec"]))
+    gh_with_body(["issue", "edit", str(args.issue)], new_body)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    comment = commands.add_parser("comment", help="comment on an issue with a rendered result")
+    comment.add_argument("--issue", type=int, required=True)
+    comment.add_argument("--result", type=Path, required=True)
+    comment.add_argument("--title", default="", help="Markdown heading, e.g. '## Implementation plan'")
+    comment.add_argument("--note", default="", help="one line shown in italics under the title")
+    comment.add_argument("--before", type=Path, help="Markdown file shown before the result")
+    comment.set_defaults(func=cmd_comment)
+
+    review = commands.add_parser("review", help="post a rendered result as a review comment")
+    review.add_argument("--pr", type=int, required=True)
+    review.add_argument("--result", type=Path, required=True)
+    review.set_defaults(func=cmd_review)
+
+    spec = commands.add_parser("set-spec-body", help="put the final specification into the issue description")
+    spec.add_argument("--issue", type=int, required=True)
+    spec.set_defaults(func=cmd_set_spec_body)
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

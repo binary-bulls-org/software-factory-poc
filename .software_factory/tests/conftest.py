@@ -69,7 +69,11 @@ SAMPLES = {
     ("developer", "done"): {
         "status": "done",
         "summary": "CSV export added",
-        "result": {"summary": "https://github.com/o/r/pull/7 adds CSV export; the new tests pass."},
+        "result": {
+            "summary": "Adds CSV export; the new tests pass.",
+            "pr_title": "feat: export reports as CSV",
+            "pr_body": "Adds `to_csv()` and the export endpoint. Checked with `pytest tests/test_export.py`.",
+        },
     },
     ("developer", "stopped"): {
         "status": "stopped",

@@ -1,6 +1,6 @@
 {
   "required_by_status": {
-    "done": ["summary"],
+    "done": ["summary", "pr_title", "pr_body"],
     "stopped": ["reason"]
   },
   "schema": {
@@ -11,7 +11,7 @@
       "status": {
         "type": "string",
         "enum": ["done", "stopped"],
-        "description": "done: the change is pushed and the draft pull request is open. stopped: no pull request was opened."
+        "description": "done: the change is in the working files and the checks pass; the workflow commits it, pushes it and opens the draft pull request. stopped: nothing is published."
       },
       "summary": {
         "type": "string",
@@ -22,7 +22,9 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "summary": {"type": "string", "minLength": 1, "description": "When done: the draft pull request URL and one sentence on what changed and how it was checked."},
+          "summary": {"type": "string", "minLength": 1, "description": "When done: one or two sentences on what changed and how it was checked."},
+          "pr_title": {"type": "string", "minLength": 1, "description": "When done: the pull request title, which is also the commit message, as a conventional commit: 'feat: ...' or 'fix: ...'. One line."},
+          "pr_body": {"type": "string", "minLength": 1, "description": "When done: the pull request description in Markdown: what changed and how it was checked. The workflow adds 'Closes #<issue>'."},
           "reason": {"type": "string", "minLength": 1, "description": "When stopped: why, and what is missing."}
         }
       }

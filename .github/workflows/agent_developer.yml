@@ -1,13 +1,14 @@
 name: agent_developer
 
-# Reusable workflow: the developer agent implements an issue of the CALLING repository on the branch
-# agent/issue-<n>, pushes it and opens a draft pull request labelled "ready-for-review"; then the
-# reviewer agent (agent_reviewer.yml) reviews that draft. The developer gets this job's GITHUB_TOKEN
-# (contents, issues and pull-requests: write, this repository only, expires with the job). Claude
-# Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
+# Reusable workflow: the developer agent implements an issue of the CALLING repository in the files of
+# the checkout; then trusted steps commit the change to agent/issue-<n>, push it and open a draft pull
+# request labelled "ready-for-review", and the reviewer agent (agent_reviewer.yml) reviews that draft.
+# The agent holds no GitHub token and cannot change .git; this job's GITHUB_TOKEN is used by the trusted
+# steps only. Claude Code runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on
+# OpenRouter.
 #
-# Call it only from a maintainer action (a label), never on every new issue: the agent holds a
-# write token, and the issue text is written by whoever opened the issue.
+# Call it only from a maintainer action (a label), never on every new issue: the agent's change is
+# published, and the issue text is written by whoever opened the issue.
 #
 #   on:
 #     issues:
@@ -26,7 +27,7 @@ name: agent_developer
 #         hermes_model: ${{ vars.HERMES_MODEL }}
 #       secrets: inherit
 #
-# Protect the default branch (require a pull request) so the agent can only push its own branches.
+# The trusted steps push only to agent/issue-<n>; still, protect the default branch (require a pull request).
 # Pull requests and labels created with GITHUB_TOKEN do not start other workflows (e.g. CI, or
 # on_pr_labeled.yml), which is why the review job below calls the reviewer directly.
 on:
@@ -68,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      pr_number: ${{ steps.draft.outputs.pr_number }}
+      pr_number: ${{ steps.pr.outputs.pr_number }}
     concurrency:
       group: agent_developer-${{ github.repository }}-${{ inputs.issue_number }}
       cancel-in-progress: false
@@ -107,7 +108,7 @@ jobs:
             --description "Starts the reviewer agent" 2>/dev/null || true
 
       - name: Run developer agent
-        id: agent  # outputs.status: done or stopped (.software_factory/schemas/developer.json)
+        id: agent  # outputs.status: done or stopped (.software_factory/agents/developer/contract.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: developer
@@ -120,16 +121,27 @@ jobs:
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           hermes_model: ${{ inputs.hermes_model }}
 
-      - name: Post summary
-        run: python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT"
-
-      - name: Find the draft pull request for review
-        id: draft
+      # The agent has no GitHub token: these trusted steps commit its change, push it and open the pull request.
+      # Nothing is pushed when no file changed or when a file in .github/ or .software_factory/ changed.
+      - name: Commit and push the change
+        if: steps.agent.outputs.status == 'done'
         run: |
-          pr=$(gh pr list --head "agent/issue-$ISSUE" --state open --json number,labels \
-            --jq '[.[] | select(any(.labels[]; .name == "ready-for-review"))][0].number // empty')
-          echo "pr_number=$pr" >> "$GITHUB_OUTPUT"
-          echo "Pull request for review: ${pr:-none}"
+          python3 factory/.software_factory/scripts/publish_changes.py --repo repo --branch "agent/issue-$ISSUE" \
+            --result "$OUTPUT" --forbid ".github/ .software_factory/"
+
+      - name: Open the draft pull request
+        id: pr
+        if: steps.agent.outputs.status == 'done'
+        run: |
+          python3 factory/.software_factory/scripts/post.py pull-request --issue "$ISSUE" \
+            --branch "agent/issue-$ISSUE" --result "$OUTPUT" --label ready-for-review
+
+      - name: Post summary
+        env:
+          PR_URL: ${{ steps.pr.outputs.pr_url }}
+        run: |
+          if [ -n "$PR_URL" ]; then echo "**Draft pull request:** $PR_URL" > pr.md; else : > pr.md; fi
+          python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT" --before pr.md
 
       - name: Report failure on the issue
         if: failure()

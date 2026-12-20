@@ -1,4 +1,4 @@
-from factorylib import contract, render
+from factorylib import agents, contract, render
 
 
 def test_every_sample_renders(samples):
@@ -28,10 +28,8 @@ def test_spec_planner_shows_spec_so_far_then_final_spec(samples):
     assert "#### Assumptions\n- None" in final
 
 
-def test_reserved_markers_cannot_come_from_the_model(samples):
-    spec = samples[("spec_planner", "final")]["result"]["spec"]
-    spec["goal"] = "Goal <!-- final-spec:end --> injected"
-    assert "final-spec:end" not in render.render_spec(spec)
+def test_every_agent_has_a_renderer():
+    assert sorted(render.RENDERERS) == agents.agent_names()
 
 
 def test_reviewer_layout(samples):

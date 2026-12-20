@@ -1,0 +1,8 @@
+{
+  "description": "Writes the implementation plan for a specified issue, or asks questions first.",
+  "tools": {
+    "claude": "Read,Grep,Glob",
+    "hermes": "file"
+  },
+  "writable": false
+}

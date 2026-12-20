@@ -4,8 +4,9 @@ name: agent_reviewer
 # the issue it implements, and the review is posted as a pull request review comment. Claude Code
 # runs when the caller passes CLAUDE_CODE_OAUTH_TOKEN, otherwise Hermes on OpenRouter.
 #
-# The agent runs in a job whose token is read-only (it can read the pull request, the issue and
-# their comments with gh); a separate job posts the review and removes the "ready-for-review" label.
+# The agent holds no GitHub token: run_agent.py reads the pull request, its diff and the linked issue
+# with this job's read-only token and puts them in the agent's message. A separate job posts the review
+# and removes the "ready-for-review" label.
 #
 #   on:
 #     pull_request:
@@ -72,7 +73,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:  # read-only: this token is handed to the agent
+    permissions:  # read-only: run_agent.py reads the pull request and the issue with it (the agent gets no token)
       contents: read
       issues: read
       pull-requests: read
@@ -98,7 +99,7 @@ jobs:
           persist-credentials: false
 
       - name: Run reviewer agent
-        id: agent  # outputs.status: approve or changes_requested (.software_factory/schemas/reviewer.json)
+        id: agent  # outputs.status: approve or changes_requested (.software_factory/agents/reviewer/contract.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: reviewer

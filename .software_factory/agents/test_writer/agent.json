@@ -1,0 +1,8 @@
+{
+  "description": "Writes the tests from the implementation plan, before the code exists.",
+  "tools": {
+    "claude": "Read,Grep,Glob,Edit,Write,Bash",
+    "hermes": "file,terminal"
+  },
+  "writable": true
+}

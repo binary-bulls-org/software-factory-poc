@@ -84,7 +84,7 @@ jobs:
           persist-credentials: false
 
       - name: Run spec planner agent
-        id: agent  # outputs.status: asking or final (.software_factory/schemas/spec_planner.json)
+        id: agent  # outputs.status: asking or final (.software_factory/agents/spec_planner/contract.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: spec_planner

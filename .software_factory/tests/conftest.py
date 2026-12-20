@@ -6,7 +6,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-# One valid model answer per agent and status, as the contracts in .software_factory/schemas/ describe them.
+# One valid model answer per agent and status, as the contracts in .software_factory/agents/<agent>/contract.json describe them.
 SAMPLES = {
     ("spec_planner", "asking"): {
         "status": "asking",
@@ -69,7 +69,11 @@ SAMPLES = {
     ("developer", "done"): {
         "status": "done",
         "summary": "CSV export added",
-        "result": {"summary": "https://github.com/o/r/pull/7 adds CSV export; the new tests pass."},
+        "result": {
+            "summary": "Adds CSV export; the new tests pass.",
+            "pr_title": "feat: export reports as CSV",
+            "pr_body": "Adds `to_csv()` and the export endpoint. Checked with `pytest tests/test_export.py`.",
+        },
     },
     ("developer", "stopped"): {
         "status": "stopped",

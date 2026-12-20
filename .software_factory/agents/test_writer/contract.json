@@ -11,7 +11,7 @@
       "status": {
         "type": "string",
         "enum": ["tests_written", "blocked"],
-        "description": "tests_written: the tests are committed and pushed. blocked: nothing was committed."
+        "description": "tests_written: the tests are in the working files; the workflow commits only the test folders and pushes them. blocked: nothing is published."
       },
       "summary": {
         "type": "string",

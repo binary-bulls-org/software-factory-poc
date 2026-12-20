@@ -1,0 +1,8 @@
+{
+  "description": "Implements the issue until the tests pass.",
+  "tools": {
+    "claude": "Read,Grep,Glob,Edit,Write,Bash",
+    "hermes": "file,terminal"
+  },
+  "writable": true
+}

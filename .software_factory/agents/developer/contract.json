@@ -1,0 +1,33 @@
+{
+  "required_by_status": {
+    "done": ["summary", "pr_title", "pr_body"],
+    "stopped": ["reason"]
+  },
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["status", "summary", "result"],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": ["done", "stopped"],
+        "description": "done: the change is in the working files and the checks pass; the workflow commits it, pushes it and opens the draft pull request. stopped: nothing is published."
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "description": "One line for the logs, e.g. 'Added CSV export, 4 tests pass'."
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "summary": {"type": "string", "minLength": 1, "description": "When done: one or two sentences on what changed and how it was checked."},
+          "pr_title": {"type": "string", "minLength": 1, "description": "When done: the pull request title, which is also the commit message, as a conventional commit: 'feat: ...' or 'fix: ...'. One line."},
+          "pr_body": {"type": "string", "minLength": 1, "description": "When done: the pull request description in Markdown: what changed and how it was checked. The workflow adds 'Closes #<issue>'."},
+          "reason": {"type": "string", "minLength": 1, "description": "When stopped: why, and what is missing."}
+        }
+      }
+    }
+  }
+}

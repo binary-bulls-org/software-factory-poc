@@ -7,22 +7,22 @@ Backend, chosen by which secret is set:
 
 The agent gets:
 - its system prompt: .software_factory/agents/system_prompts/agent_<name>.md
-- the GitHub issue or pull request (title + body) as the user message; with --with-comments also
-  the issue's comments written by people with write access or by the factory, and the latest result of
-  each agent from the factory's comments (PREVIOUS RESULTS, see factorylib/handoff.py)
-- the repository at /workspace, writable only for agents with "writable"
+- as the user message: the GitHub issue (title + body); with --with-comments also the issue's comments
+  written by people with write access or by the factory, and the latest result of each agent from the
+  factory's comments (PREVIOUS RESULTS, see factorylib/handoff.py). For a pull request (--pr): its title,
+  body and diff, and the issue it implements with its comments.
+- the repository at /workspace: read-only, or for agents with "writable" writable except .git, which
+  stays read-only so the agent cannot change hooks or git configuration
 - only the tools listed in AGENTS for that backend
+- the model's secret, and nothing else: no agent gets a GitHub token. Agents return their result, and
+  trusted workflow steps act on it (post.py comments and opens the pull request, publish_changes.py
+  commits and pushes the files an agent changed).
 
 Result: an agent with a contract (.software_factory/schemas/<name>.json) returns one JSON object, which is
 validated and saved to --out as a result envelope (see factorylib/contract.py); its status is written to
 the step outputs (status=...). An agent without a contract returns text, saved as is.
 
-Agents without "github" get no GitHub token, so they can only return their result; other scripts act on
-it. Agents with "github" get a shell and this process's GH_TOKEN for gh and git (see
-docker/with-github-auth.sh). What they can do on GitHub is limited by the token's permissions,
-which the workflow sets (e.g. read-only for the reviewer).
-
-Needs: docker, gh (with GH_TOKEN), and one of the secrets above in the environment.
+Needs: docker, gh (with GH_TOKEN, used here on the runner only), and one of the secrets above.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -39,49 +40,39 @@ from factorylib import contract, handoff
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROMPTS_DIR = REPO_ROOT / ".software_factory" / "agents" / "system_prompts"
 
-# Per agent: the tools it may use per backend (anything not listed is unavailable), and whether it
-# may use GitHub. Claude: built-in tool names; its shell commands are further limited by
-# docker/managed-settings.json. Hermes: toolset names ("file" can also write, so read-only agents
-# rely on the read-only mount; "terminal" is the shell). Hermes has no command allowlist, so
-# protect the default branch with branch protection.
+# Per agent: the tools it may use per backend (anything not listed is unavailable), and whether it may
+# change the repository. Claude: built-in tool names; its shell commands are further limited by
+# docker/managed-settings.json. Hermes: toolset names ("file" can also write, so read-only agents rely on
+# the read-only mount; "terminal" is the shell, run without approval because nobody is there to approve).
+# The container holds no GitHub token, so the shell can change files in /workspace, but nothing on GitHub.
 AGENTS = {
     "developer": {
         "tools": {"claude": "Read,Grep,Glob,Edit,Write,Bash", "hermes": "file,terminal"},
-        "github": True,
         "writable": True,
     },
     "reviewer": {
-        "tools": {"claude": "Read,Grep,Glob,Bash", "hermes": "file,terminal"},
-        "github": True,
+        "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
         "writable": False,
     },
     "spec_planner": {
         "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
-        "github": False,
         "writable": False,
     },
     "implementation_planner": {
         "tools": {"claude": "Read,Grep,Glob", "hermes": "file"},
-        "github": False,
         "writable": False,
     },
     "test_writer": {
         "tools": {"claude": "Read,Grep,Glob,Edit,Write,Bash", "hermes": "file,terminal"},
-        "github": True,
         "writable": True,
     },
 }
 
-# Commits made by agents.
-GIT_IDENTITY = {
-    "GIT_AUTHOR_NAME": "github-actions[bot]",
-    "GIT_AUTHOR_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
-    "GIT_COMMITTER_NAME": "github-actions[bot]",
-    "GIT_COMMITTER_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
-}
-
 TIMEOUT_SECONDS = 15 * 60
 REPAIR_TIMEOUT_SECONDS = 5 * 60
+
+# The reviewer gets the diff in its message; longer diffs are cut (it can read the files in /workspace).
+MAX_DIFF_CHARS = 60_000
 
 
 def fail(message: str) -> None:
@@ -112,9 +103,25 @@ def fetch_pr(number: int) -> dict:
     return json.loads(result.stdout)
 
 
+def fetch_pr_diff(number: int) -> str:
+    result = subprocess.run(["gh", "pr", "diff", str(number)], capture_output=True, text=True)
+    if result.returncode != 0:
+        fail(f"could not read the diff of pull request #{number}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def linked_issue(pr: dict) -> int | None:
+    """The issue a pull request implements: "Closes #N" (or Fixes/Resolves) in its body, else agent/issue-N."""
+    found = re.search(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", pr.get("body") or "", re.I)
+    if found:
+        return int(found.group(1))
+    found = re.fullmatch(r"agent/issue-(\d+)", pr.get("headRefName") or "")
+    return int(found.group(1)) if found else None
+
+
 def trusted(comment: dict) -> bool:
-    """Whether a comment may reach an agent. Anyone can comment on an issue of a public repository, and some
-    agents hold a write token, so only people with write access and the factory's own comments count."""
+    """Whether a comment may reach an agent. Anyone can comment on an issue of a public repository, so only
+    people with write access and the factory's own comments count."""
     return handoff.is_bot(comment) or comment.get("authorAssociation") in ("OWNER", "MEMBER", "COLLABORATOR")
 
 
@@ -142,13 +149,23 @@ def build_user_message(issue: dict) -> str:
     return "".join(parts)
 
 
-def build_pr_message(pr: dict) -> str:
+def build_pr_message(pr: dict, diff: str = "", issue: dict | None = None) -> str:
+    """The pull request, its diff and the issue it implements (the reviewer has no GitHub access of its own)."""
     body = (pr.get("body") or "").strip() or "(empty)"
     draft = " (draft)" if pr.get("isDraft") else ""
-    return (
+    message = (
         f"GitHub pull request #{pr['number']}{draft}\n\nTITLE: {pr['title']}\n\n"
         f"BRANCH: {pr['headRefName']} -> {pr['baseRefName']}\n\nBODY:\n{body}\n"
     )
+    if diff:
+        if len(diff) > MAX_DIFF_CHARS:
+            diff = diff[:MAX_DIFF_CHARS] + "\n[... diff cut here; read the remaining files in /workspace ...]\n"
+        message += f"\nDIFF:\n{diff}\n"
+    if issue is not None:
+        message += f"\nTHE ISSUE THIS PULL REQUEST IMPLEMENTS:\n\n{build_user_message(issue)}"
+    else:
+        message += "\n(No linked issue found: review the pull request against its own description.)\n"
+    return message
 
 
 def choose_backend() -> tuple[str, str, str]:
@@ -160,7 +177,7 @@ def choose_backend() -> tuple[str, str, str]:
     fail("neither CLAUDE_CODE_OAUTH_TOKEN nor OPENROUTER_API_KEY is set")
 
 
-def agent_command(backend: str, system_prompt: str, tools: str, github: bool, schema: dict | None = None) -> list[str]:
+def agent_command(backend: str, system_prompt: str, tools: str, schema: dict | None = None) -> list[str]:
     """The command run inside the container."""
     if backend == "claude":
         output = ["--output-format", "text"]
@@ -178,15 +195,15 @@ def agent_command(backend: str, system_prompt: str, tools: str, github: bool, sc
         fail("OPENROUTER_API_KEY is set but HERMES_MODEL is not (e.g. a ':free' model id from openrouter.ai/models)")
     # Hermes has no system-prompt flag: the prompt goes in front of the user message (see run_agent).
     # --query-file - reads it from stdin; --oneshot -Q answers once and prints only the answer.
-    # --yolo: nobody is there to approve shell commands; the container, the token's permissions and
-    # branch protection are the limits.
+    # --yolo (only with the shell): nobody is there to approve shell commands. The container is the limit: it
+    # holds no GitHub token, and only the working files of /workspace are writable.
     return [
         "hermes", "chat",
         "--query-file", "-", "--oneshot", "--quiet",
         "--toolsets", tools,
         "--provider", "openrouter",
         "--model", model,
-        *(["--yolo"] if github else []),
+        *(["--yolo"] if "terminal" in tools.split(",") else []),
     ]
 
 
@@ -277,6 +294,20 @@ def parse_and_validate(text: str, agent_contract: dict) -> dict:
     return parsed
 
 
+def workspace_mounts(workspace: Path, writable: bool) -> list[str]:
+    """docker run options that mount the checkout at /workspace.
+
+    A writable checkout keeps .git read-only: the agent changes working files only, and the trusted step
+    that commits them (publish_changes.py) runs git with the hooks and configuration actions/checkout wrote,
+    not ones the agent planted.
+    """
+    if not writable:
+        return ["-v", f"{workspace}:/workspace:ro"]
+    if not (workspace / ".git").is_dir():
+        fail(f"{workspace} has no .git directory to protect")
+    return ["-v", f"{workspace}:/workspace", "-v", f"{workspace / '.git'}:/workspace/.git:ro"]
+
+
 def run_agent(name: str, user_message: str, image: str, workspace: Path) -> str | dict:
     """Run the agent. Returns its result envelope (agent with a contract) or its text (agent without one)."""
     prompt_file = PROMPTS_DIR / f"agent_{name}.md"
@@ -297,32 +328,19 @@ def run_agent(name: str, user_message: str, image: str, workspace: Path) -> str 
     if backend == "hermes":
         stdin = f"{system_prompt}\n\n---\n\n{user_message}"
 
-    env_args = ["-e", secret_var]  # values come from this process's environment
-    mount = f"{workspace}:/workspace:ro"
-    wrapper: list[str] = []
-    if agent["github"]:
-        gh_token = os.environ.get("GH_TOKEN", "").strip()
-        if not gh_token:
-            fail(f"agent '{name}' uses GitHub but GH_TOKEN is not set")
-        secrets["GH_TOKEN"] = gh_token
-        env_args += ["-e", "GH_TOKEN"]
-        if os.environ.get("GH_REPO"):
-            env_args += ["-e", "GH_REPO"]
-        for key, value in GIT_IDENTITY.items():
-            env_args += ["-e", f"{key}={value}"]
-        wrapper = ["with-github-auth"]
-    if agent["writable"]:
-        mount = f"{workspace}:/workspace"
+    # The GitHub token of this process stays here: the agent only gets the model's secret. It is still
+    # checked for, in case it reached the agent some other way.
+    if os.environ.get("GH_TOKEN", "").strip():
+        secrets["GH_TOKEN"] = os.environ["GH_TOKEN"].strip()
 
     cmd = [
         "docker", "run", "--rm", "-i",
         "--init",  # reap child processes (Hermes warns when it runs as PID 1)
-        "-v", mount,
+        *workspace_mounts(workspace, agent["writable"]),
         "-w", "/workspace",
-        *env_args,
+        "-e", secret_var,  # the value comes from this process's environment
         image,
-        *wrapper,
-        *agent_command(backend, system_prompt, agent["tools"][backend], agent["github"], schema),
+        *agent_command(backend, system_prompt, agent["tools"][backend], schema),
     ]
     print(f"run_agent: running {name} with {backend}", file=sys.stderr)
     output = run_container(cmd, stdin, TIMEOUT_SECONDS)
@@ -340,15 +358,15 @@ def run_agent(name: str, user_message: str, image: str, workspace: Path) -> str 
         try:
             parsed = parse_and_validate(output, agent_contract)
         except contract.ContractError as error:
-            # One repair round, only for the format: the agent's work is already done. Read-only mount, no
-            # GitHub token and no shell, so this run cannot change anything.
+            # One repair round, only for the format: the agent's work is already done. Read-only mount and no
+            # shell, so this run cannot change anything.
             print(f"run_agent: result does not match the contract ({error}); asking once to fix it", file=sys.stderr)
             repair_cmd = [
                 "docker", "run", "--rm", "-i", "--init",
-                "-v", f"{workspace}:/workspace:ro", "-w", "/workspace",
+                *workspace_mounts(workspace, writable=False), "-w", "/workspace",
                 "-e", secret_var,
                 image,
-                *agent_command(backend, system_prompt, "file", False, schema),
+                *agent_command(backend, system_prompt, "file", schema),
             ]
             repair_stdin = f"{system_prompt}\n\n---\n\n{repair_message(output, str(error))}"
             repaired = run_container(repair_cmd, repair_stdin, REPAIR_TIMEOUT_SECONDS)
@@ -385,7 +403,10 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.pr is not None:
-        message, what = build_pr_message(fetch_pr(args.pr)), f"pull request #{args.pr}"
+        pr = fetch_pr(args.pr)
+        number = linked_issue(pr)
+        issue = fetch_issue(number, with_comments=True) if number else None
+        message, what = build_pr_message(pr, fetch_pr_diff(args.pr), issue), f"pull request #{args.pr}"
     else:
         issue = fetch_issue(args.issue, with_comments=args.with_comments)
         message, what = build_user_message(issue), f"issue #{args.issue}"

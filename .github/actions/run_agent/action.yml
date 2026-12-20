@@ -18,7 +18,7 @@ inputs:
     description: "Repo checkout to mount."
     default: repo # assuming that the workspace repository is already mounted in the VM under the "repo" path.
   output_file:
-    description: "File to write the agent result to (JSON for agents with a contract in .software_factory/schemas/)."
+    description: "File to write the agent result to (JSON, see the agent's contract in .software_factory/agents/<agent>/contract.json)."
     required: true
   with_comments:
     description: "Whether to give the agent the issue's comments"

@@ -1,0 +1,8 @@
+{
+  "description": "Reviews a pull request against the issue it implements.",
+  "tools": {
+    "claude": "Read,Grep,Glob",
+    "hermes": "file"
+  },
+  "writable": false
+}

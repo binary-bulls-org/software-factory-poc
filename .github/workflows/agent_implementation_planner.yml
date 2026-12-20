@@ -92,7 +92,7 @@ jobs:
           persist-credentials: false
 
       - name: Run implementation planner agent
-        id: agent  # outputs.status: ready or needs_info (.software_factory/schemas/implementation_planner.json)
+        id: agent  # outputs.status: ready or needs_info (.software_factory/agents/implementation_planner/contract.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: implementation_planner

@@ -108,7 +108,7 @@ jobs:
             --description "Starts the reviewer agent" 2>/dev/null || true
 
       - name: Run developer agent
-        id: agent  # outputs.status: done or stopped (.software_factory/schemas/developer.json)
+        id: agent  # outputs.status: done or stopped (.software_factory/agents/developer/contract.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: developer

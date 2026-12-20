@@ -125,7 +125,7 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/out"
 
       - name: Run test writer agent
-        id: agent  # outputs.status: tests_written or blocked (.software_factory/schemas/test_writer.json)
+        id: agent  # outputs.status: tests_written or blocked (.software_factory/agents/test_writer/contract.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: test_writer

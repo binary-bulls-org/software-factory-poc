@@ -1,6 +1,6 @@
 """Agent result contracts: loading, validation and the envelope.
 
-A contract file `.software_factory/schemas/<agent>.json` has two keys:
+A contract file `.software_factory/agents/<agent>/contract.json` has two keys:
 - `schema`: the JSON Schema of what the model returns, `{"status", "summary", "result"}`. It is passed to
   Claude Code as is (`--json-schema`) and shown to Hermes in the prompt, so it stays simple: every field of
   `result` is optional here.
@@ -17,8 +17,6 @@ import json
 from pathlib import Path
 
 from factorylib import SCHEMA_VERSION
-
-SCHEMAS_DIR = Path(__file__).resolve().parents[2] / "schemas"
 
 SUPPORTED_KEYWORDS = {
     "type", "enum", "required", "properties", "additionalProperties", "items",
@@ -38,16 +36,9 @@ class ContractError(Exception):
     """The agent's output does not match its contract."""
 
 
-def contract_path(agent: str, schemas_dir: Path = SCHEMAS_DIR) -> Path:
-    return schemas_dir / f"{agent}.json"
-
-
-def load_contract(agent: str, schemas_dir: Path = SCHEMAS_DIR) -> dict | None:
-    """The agent's contract, or None when the agent has no contract (text mode)."""
-    path = contract_path(agent, schemas_dir)
-    if not path.is_file():
-        return None
-    contract = json.loads(path.read_text(encoding="utf-8"))
+def load_contract(path: Path) -> dict:
+    """Read a contract file and check that it is usable."""
+    contract = json.loads(Path(path).read_text(encoding="utf-8"))
     unsupported = sorted(unsupported_keywords(contract["schema"]))
     if unsupported:
         raise ValueError(f"{path}: unsupported schema keywords {unsupported}")
@@ -58,6 +49,7 @@ def load_contract(agent: str, schemas_dir: Path = SCHEMAS_DIR) -> dict | None:
 
 
 def unsupported_keywords(schema: dict) -> set[str]:
+    """The schema keywords (in the schema and everything inside it) that the validator does not check."""
     found = set(schema) - SUPPORTED_KEYWORDS
     for sub in (schema.get("properties") or {}).values():
         found |= unsupported_keywords(sub)
@@ -67,6 +59,7 @@ def unsupported_keywords(schema: dict) -> set[str]:
 
 
 def _is_type(value, name: str) -> bool:
+    """Whether a value has a JSON Schema type (true and false do not count as integers)."""
     if name == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if name == "number":

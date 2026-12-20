@@ -1,0 +1,8 @@
+{
+  "description": "Talks a rough idea through with a person in the issue and writes the final specification.",
+  "tools": {
+    "claude": "Read,Grep,Glob",
+    "hermes": "file"
+  },
+  "writable": false
+}

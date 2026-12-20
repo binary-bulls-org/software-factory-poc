@@ -6,7 +6,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-# One valid model answer per agent and status, as the contracts in .software_factory/schemas/ describe them.
+# One valid model answer per agent and status, as the contracts in .software_factory/agents/<agent>/contract.json describe them.
 SAMPLES = {
     ("spec_planner", "asking"): {
         "status": "asking",

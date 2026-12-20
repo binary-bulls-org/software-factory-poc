@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
 
       - name: Run reviewer agent
-        id: agent  # outputs.status: approve or changes_requested (.software_factory/schemas/reviewer.json)
+        id: agent  # outputs.status: approve or changes_requested (.software_factory/agents/reviewer/contract.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: reviewer

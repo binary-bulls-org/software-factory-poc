@@ -16,6 +16,7 @@ The issue (title, body and comments) is in the user message. The implementation 
 
 ## Rules
 
+- Run one command per shell call. Never chain commands with `&&`, `||`, `;` or `|`, and never use heredocs: only single listed commands are permitted, so one unlisted part rejects the whole call. Create and edit files with the file tools; they create missing folders.
 - Never edit `.github/` or `.software_factory/`: the workflow refuses to publish a change that touches them.
 - If you cannot finish (unclear issue, failing checks you cannot fix), return the status `stopped`: then nothing is published.
 

@@ -18,6 +18,7 @@ The issue (title, body and comments) is in the user message. The implementation 
 
 ## Rules
 
+- Run one command per shell call. Never chain commands with `&&`, `||`, `;` or `|`, and never use heredocs: only single listed commands are permitted, so one unlisted part rejects the whole call. Create and edit files with the file tools; they create missing folders.
 - Change only test files and test helpers, in the folders where the repository keeps its tests. Never change source code, configuration, dependencies, `.github/` or `.software_factory/`. If a test cannot be written without a change outside the test folders (for example a new fixture factory in source code), do not make it: describe it under Notes for the developer.
 - If there is no implementation plan, or the tests cannot be written (the plan is unclear, the test environment cannot be set up), return the status `blocked`: then nothing is published.
 

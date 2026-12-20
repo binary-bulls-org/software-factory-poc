@@ -1,0 +1,61 @@
+{
+  "required_by_status": {
+    "asking": ["reply"],
+    "final": ["reply", "spec"]
+  },
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["status", "summary", "result"],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": ["asking", "final"],
+        "description": "asking: the conversation goes on. final: the specification is complete."
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "description": "One line for the logs, e.g. 'Asked about the export format'."
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reply": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Your reply to the people in the issue, in Markdown: what you understood and at most two questions, or (when final) one line saying the specification is complete and how to change it. No headings, no spec in here."
+          },
+          "spec_so_far": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "While status is asking: the current state of the specification. Leave out what you know nothing about yet.",
+            "properties": {
+              "type": {"type": "string", "enum": ["bug", "feature"]},
+              "goal": {"type": "string"},
+              "behaviour": {"type": "array", "items": {"type": "string"}},
+              "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+              "out_of_scope": {"type": "array", "items": {"type": "string"}},
+              "constraints": {"type": "array", "items": {"type": "string"}},
+              "open_questions": {"type": "array", "items": {"type": "string"}}
+            }
+          },
+          "spec": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "When status is final: the final specification. It goes into the issue description, so it must make sense without the conversation.",
+            "required": ["type", "goal", "acceptance_criteria", "out_of_scope", "assumptions"],
+            "properties": {
+              "type": {"type": "string", "enum": ["bug", "feature"]},
+              "goal": {"type": "string", "minLength": 1, "description": "1-2 sentences: what changes for the user, and why."},
+              "acceptance_criteria": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+              "out_of_scope": {"type": "array", "items": {"type": "string"}},
+              "assumptions": {"type": "array", "items": {"type": "string"}, "description": "Choices made without a clear answer. Empty when there are none."}
+            }
+          }
+        }
+      }
+    }
+  }
+}

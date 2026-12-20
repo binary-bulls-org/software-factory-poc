@@ -1,0 +1,47 @@
+{
+  "required_by_status": {
+    "tests_written": ["tests", "run_command", "outcome", "notes"],
+    "blocked": ["reason"]
+  },
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["status", "summary", "result"],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": ["tests_written", "blocked"],
+        "description": "tests_written: the tests are committed and pushed. blocked: nothing was committed."
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "description": "One line for the logs, e.g. '4 tests written, all fail as expected'."
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tests": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "name", "covers"],
+              "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1},
+                "covers": {"type": "string", "minLength": 1, "description": "The acceptance criterion this test covers."}
+              }
+            }
+          },
+          "run_command": {"type": "string", "minLength": 1, "description": "A command that runs only the new tests."},
+          "outcome": {"type": "string", "minLength": 1, "description": "How many new tests fail and why that is expected, which pass, whether the existing tests still pass. If you could not run them, say so and why."},
+          "notes": {"type": "array", "items": {"type": "string"}, "description": "What the developer must know. Empty when there is nothing."},
+          "reason": {"type": "string", "minLength": 1, "description": "When status is blocked: what is missing or failed, and what a maintainer should do."}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "required_by_status": {
+    "approve": ["summary", "criteria", "findings"],
+    "changes_requested": ["summary", "criteria", "findings"]
+  },
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["status", "summary", "result"],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": ["approve", "changes_requested"],
+        "description": "The verdict."
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "description": "One line for the logs, e.g. 'Changes requested: 2 findings'."
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "summary": {"type": "string", "minLength": 1, "description": "1-3 sentences: what the pull request does and whether it does what the issue asks."},
+          "criteria": {
+            "type": "array",
+            "description": "Every acceptance criterion of the issue.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["criterion", "met", "reason"],
+              "properties": {
+                "criterion": {"type": "string", "minLength": 1},
+                "met": {"type": "boolean"},
+                "reason": {"type": "string"}
+              }
+            }
+          },
+          "findings": {
+            "type": "array",
+            "description": "Real problems you can point to in the diff. Empty when there are none.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "line", "problem", "fix"],
+              "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "line": {"type": ["integer", "null"], "description": "The line in the changed file, or null."},
+                "problem": {"type": "string", "minLength": 1},
+                "fix": {"type": "string", "description": "The suggested fix."}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

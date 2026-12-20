@@ -20,7 +20,8 @@ here anyway.
   publish_changes.py --repo repo --branch agent/issue-4 --result developer.json \
       --forbid ".github/ .software_factory/"
 
-Writes start_sha, head_sha and files (one path per line) to --out-dir, and head_sha to the step outputs.
+Writes branch, start_sha, head_sha and files (one path per line) to --out-dir (read by post.py comment
+--pushed-commit-info), and head_sha to the step outputs.
 """
 
 from __future__ import annotations
@@ -119,6 +120,7 @@ def main() -> None:
     start, head, files = publish(args.repo, args.branch, message, args.allow.split(), args.forbid.split())
     if args.out_dir:
         args.out_dir.mkdir(parents=True, exist_ok=True)
+        (args.out_dir / "branch").write_text(args.branch + "\n")
         (args.out_dir / "start_sha").write_text(start + "\n")
         (args.out_dir / "head_sha").write_text(head + "\n")
         (args.out_dir / "files").write_text("".join(f"{path}\n" for path in files))

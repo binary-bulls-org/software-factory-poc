@@ -5,7 +5,7 @@ name: agent_plan_and_tests
 #   implementation planner (agent_implementation_planner.yml):
 #       posts "## Implementation plan" on the issue
 #   test writer (agent_test_writer.yml):
-#       pushes tests to agent/issue-<n>, posts "## Tests written", labels the issue "implementer-ready"
+#       pushes tests to agent/issue-<n>, posts "## Tests written"
 #
 # The test writer starts only when the implementation planner posted a plan: a planner with
 # questions ("needs-info") or a blocked test writer stops here with a comment on the issue.
@@ -66,7 +66,7 @@ on:
         description: "'true' when the implementation planner posted a plan"
         value: ${{ jobs.plan.outputs.ready }}
       tests_written:
-        description: "'true' when the test writer pushed tests and labelled the issue implementer-ready"
+        description: "'true' when the test writer's tests were pushed"
         value: ${{ jobs.tests.outputs.written }}
 
 permissions:

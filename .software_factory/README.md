@@ -30,7 +30,7 @@ repository, and returns **JSON**. Trusted workflow steps then do everything on G
 
 | On GitHub | Done by |
 |---|---|
-| comments, reviews, the spec in the issue body | `scripts/post.py` |
+| comments, reviews, the spec in the issue body, labels, failure notices | `scripts/post.py` |
 | commit and push | `scripts/publish_changes.py` |
 | the draft pull request | `scripts/post.py pull-request` |
 
@@ -66,7 +66,7 @@ it as data.
 │   └── contract.json         the JSON it must return
 ├── scripts/
 │   ├── run_agent.py          runs one agent (see above)
-│   ├── post.py               comments, reviews, spec in the issue body, pull request
+│   ├── post.py               comments, reviews, spec in the issue body, pull request, labels, failures
 │   ├── publish_changes.py    commits and pushes the files an agent changed
 │   └── factorylib/           code the scripts share
 │       ├── agents.py         reads an agent's folder

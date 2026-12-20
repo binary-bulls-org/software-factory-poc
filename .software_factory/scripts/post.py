@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Publish an agent's result on GitHub: one command per operation.
 
-  post.py comment --issue N --result FILE [--title T] [--note N] [--before FILE]
-      Comment on the issue: the title, the note, the Markdown in --before, the rendered result and the
-      hidden handoff block (factorylib/handoff.py), so later agents get the result as data.
+  post.py comment --issue N --result FILE [--title T] [--note N] [--pushed-commit-info DIR] [--pr-url URL]
+      Comment on the issue: the title, the note, where the change was pushed (from the files that
+      publish_changes.py wrote to DIR), a link to the pull request, the rendered result, and the hidden handoff
+      block (factorylib/handoff.py), so later agents get the result as data.
   post.py review --pr N --result FILE
       Post the rendered result as a review comment on the pull request, with the handoff block.
   post.py set-spec-body --issue N
@@ -13,6 +14,12 @@
       Open a draft pull request from B into the default branch, with the title and body from the developer's
       result and "Closes #N", labelled L; if B already has an open pull request, only add the label. Writes
       pr_number and pr_url to the step outputs.
+  post.py labels (--issue N | --pr N) [--add L ...] [--remove L ...]
+      Add and remove labels. Every name must be in LABELS. A label that does not exist in the repository yet
+      is created from LABELS; existing labels keep their colour and description. Labels that are not on the
+      issue or pull request are skipped when removing.
+  post.py failure (--issue N | --pr N) --what TEXT [--retry-label L]
+      Say on the issue or pull request that a step failed, with a link to the run and how to retry.
 
 Runs on the runner with GH_TOKEN (and GH_REPO) set; never inside the agent container.
 """
@@ -35,6 +42,15 @@ MAX_BODY = 65536
 
 SPEC_START = "<!-- final-spec:start -->"
 SPEC_END = "<!-- final-spec:end -->"
+
+# Every label the factory uses: name -> (colour, description). A missing label is created from here.
+LABELS = {
+    "spec": ("1d76db", "Starts the spec planner conversation"),
+    "plan-ready": ("0e8a16", "Final spec is ready, next: implementation planning"),
+    "needs-info": ("d876e3", "An agent needs answers from a maintainer"),
+    "implementation-ready": ("0e8a16", "Plan approved: tests, then implementation"),
+    "ready-for-review": ("0e8a16", "Starts the reviewer agent"),
+}
 
 
 def fail(message: str) -> None:
@@ -64,13 +80,36 @@ def gh_with_body(args: list[str], body: str) -> None:
         Path(path).unlink(missing_ok=True)
 
 
-def comment_body(data: dict, title: str = "", note: str = "", before: str = "") -> str:
-    """The comment: title, note (in italics), the Markdown from --before, the rendered result, and at the
-    end the hidden block with the result for the next agent."""
+def repo_url() -> str:
+    """The web address of the repository the workflow runs for, e.g. https://github.com/owner/repo."""
+    repo = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
+    return f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}"
+
+
+def run_url() -> str:
+    """The web address of this workflow run, for links in comments."""
+    return (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ.get('GITHUB_REPOSITORY', '')}"
+            f"/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}")
+
+
+def pushed_commit_info(folder: Path) -> str:
+    """The "where is it" section, from the files publish_changes.py wrote: branch, start_sha, head_sha, files."""
+    branch = (folder / "branch").read_text(encoding="utf-8").strip()
+    start = (folder / "start_sha").read_text(encoding="utf-8").strip()
+    head = (folder / "head_sha").read_text(encoding="utf-8").strip()
+    files = (folder / "files").read_text(encoding="utf-8").split()
+    return render.render_pushed_commit(repo_url(), branch, start, head, files)
+
+
+def comment_body(data: dict, title: str = "", note: str = "", pushed: str = "", pr_url: str = "") -> str:
+    """The comment: title, note (in italics), where the change was pushed, the pull request, the rendered
+    result, and at the end the hidden block with the result for the next agent."""
     blocks = [title.strip()]
     if note.strip():
         blocks.append(f"_{note.strip()}_")
-    blocks.append(before.strip())
+    blocks.append(pushed.strip())
+    if pr_url.strip():
+        blocks.append(f"**Draft pull request:** {pr_url.strip()}")
     blocks.append(render.render(data))
     markdown = render.join_blocks(blocks)
     return handoff.embed(markdown, data)
@@ -86,11 +125,38 @@ def replace_spec_block(body: str, spec_markdown: str) -> str:
     return f"{body}\n\n{block}\n".lstrip()
 
 
+def check_known(names: list[str]) -> None:
+    """Stop if a label is not in LABELS (e.g. a typo in a workflow)."""
+    for name in names:
+        if name not in LABELS:
+            fail(f"unknown label '{name}': add it to LABELS in post.py")
+
+
+def ensure_labels(names: list[str]) -> None:
+    """Create the labels that do not exist yet in the repository, from LABELS. Existing labels are left as
+    they are, so a colour or description a maintainer changed by hand is kept."""
+    check_known(names)
+    existing = json.loads(gh("label", "list", "--limit", "1000", "--json", "name"))
+    existing_names = [label["name"] for label in existing]
+    for name in names:
+        if name not in existing_names:
+            colour, description = LABELS[name]
+            gh("label", "create", name, "--color", colour, "--description", description)
+
+
+def target(args: argparse.Namespace) -> tuple[str, str]:
+    """("issue", "4") or ("pr", "9"): what the command works on, as gh calls it."""
+    if args.issue is not None:
+        return "issue", str(args.issue)
+    return "pr", str(args.pr)
+
+
 def cmd_comment(args: argparse.Namespace) -> None:
     """`post.py comment`: comment on the issue with the rendered result."""
     data = contract.load_result(args.result)
-    before = Path(args.before).read_text(encoding="utf-8") if args.before else ""
-    gh_with_body(["issue", "comment", str(args.issue)], comment_body(data, args.title, args.note, before))
+    pushed = pushed_commit_info(args.pushed_commit_info) if args.pushed_commit_info else ""
+    body = comment_body(data, args.title, args.note, pushed, args.pr_url)
+    gh_with_body(["issue", "comment", str(args.issue)], body)
 
 
 def cmd_review(args: argparse.Namespace) -> None:
@@ -133,6 +199,7 @@ def cmd_pull_request(args: argparse.Namespace) -> None:
     title = " ".join(str(result.get("pr_title") or "").split())
     if data.get("agent") != "developer" or data.get("status") != "done" or not title:
         fail("the result is not a finished developer result with a pull request title")
+    ensure_labels([args.label])
     open_prs = json.loads(gh("pr", "list", "--head", args.branch, "--state", "open", "--json", "number,url"))
     if open_prs:
         # A pull request for this branch exists already (e.g. a second run): the push above updated it.
@@ -151,6 +218,41 @@ def cmd_pull_request(args: argparse.Namespace) -> None:
     print(f"post: pull request #{number}: {url}")
 
 
+def cmd_labels(args: argparse.Namespace) -> None:
+    """`post.py labels`: add labels (creating them if needed) and remove the ones that are there."""
+    check_known(args.add + args.remove)
+    kind, number = target(args)
+    current = json.loads(gh(kind, "view", number, "--json", "labels"))["labels"]
+    current_names = [label["name"] for label in current]
+    to_remove = [name for name in args.remove if name in current_names]
+    if not args.add and not to_remove:
+        return  # nothing to change
+    if args.add:
+        ensure_labels(args.add)
+    edit = [kind, "edit", number]
+    if args.add:
+        edit += ["--add-label", ",".join(args.add)]
+    if to_remove:
+        edit += ["--remove-label", ",".join(to_remove)]
+    gh(*edit)
+
+
+def cmd_failure(args: argparse.Namespace) -> None:
+    """`post.py failure`: say on the issue or pull request that a step failed, with a link to the run."""
+    kind, number = target(args)
+    body = f"{args.what.strip()}. Details: {run_url()}"
+    if args.retry_label:
+        body += f"\n\nTo retry, remove the `{args.retry_label}` label and add it again."
+    gh_with_body([kind, "comment", number], body)
+
+
+def add_target(parser: argparse.ArgumentParser) -> None:
+    """--issue N or --pr N, exactly one."""
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--issue", type=int)
+    group.add_argument("--pr", type=int)
+
+
 def main() -> None:
     """Read the command line and run the chosen command."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -161,7 +263,8 @@ def main() -> None:
     comment.add_argument("--result", type=Path, required=True)
     comment.add_argument("--title", default="", help="Markdown heading, e.g. '## Implementation plan'")
     comment.add_argument("--note", default="", help="one line shown in italics under the title")
-    comment.add_argument("--before", type=Path, help="Markdown file shown before the result")
+    comment.add_argument("--pushed-commit-info", type=Path, help="folder with the files publish_changes.py wrote")
+    comment.add_argument("--pr-url", default="", help="the draft pull request, shown as a link")
     comment.set_defaults(func=cmd_comment)
 
     review = commands.add_parser("review", help="post a rendered result as a review comment")
@@ -179,6 +282,18 @@ def main() -> None:
     pull.add_argument("--result", type=Path, required=True)
     pull.add_argument("--label", default="ready-for-review")
     pull.set_defaults(func=cmd_pull_request)
+
+    labels = commands.add_parser("labels", help="add and remove labels")
+    add_target(labels)
+    labels.add_argument("--add", nargs="*", default=[], help="labels to add (created first if needed)")
+    labels.add_argument("--remove", nargs="*", default=[], help="labels to remove (if they are there)")
+    labels.set_defaults(func=cmd_labels)
+
+    failure = commands.add_parser("failure", help="report a failed step on the issue or pull request")
+    add_target(failure)
+    failure.add_argument("--what", required=True, help="what failed, e.g. 'The test writer agent failed'")
+    failure.add_argument("--retry-label", default="", help="the label to remove and add again to retry")
+    failure.set_defaults(func=cmd_failure)
 
     args = parser.parse_args()
     args.func(args)

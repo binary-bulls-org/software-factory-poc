@@ -69,12 +69,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}  # the calling repository: gh reads and comments there
     steps:
-      - name: Check out the calling repository (the agent reads it)
-        uses: actions/checkout@v4
-        with:
-          path: repo
-          persist-credentials: false  # keep the job token out of .git/config, which the agent can read
-
+      # First, so that post.py (which reports failures) is there even when a later step fails.
       - name: Check out the factory (scripts and prompts)
         uses: actions/checkout@v4
         with:
@@ -82,6 +77,12 @@ jobs:
           ref: ${{ inputs.factory_ref }}
           path: factory
           persist-credentials: false
+
+      - name: Check out the calling repository (the agent reads it)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          persist-credentials: false  # keep the job token out of .git/config, which the agent can read
 
       - name: Run spec planner agent
         id: agent  # outputs.status: asking or final (.software_factory/agents/spec_planner/contract.json)
@@ -103,5 +104,4 @@ jobs:
 
       - name: Report failure on the issue
         if: failure()
-        run: |
-          gh issue comment "$ISSUE" --body "The spec planner agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: python3 factory/.software_factory/scripts/post.py failure --issue "$ISSUE" --what "The spec planner agent failed"

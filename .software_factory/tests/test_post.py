@@ -1,4 +1,6 @@
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -110,6 +112,8 @@ class FakePrGh:
             return json.dumps(self.open_prs)
         if args[:2] == ("repo", "view"):
             return "main\n"
+        if args[:2] == ("label", "list"):
+            return "[]"
         if args[:2] == ("pr", "view"):
             return json.dumps({"number": 12, "url": "https://github.com/o/r/pull/12"})
         return ""
@@ -161,3 +165,140 @@ def test_pr_body_keeps_an_existing_closing_keyword():
     assert post.pr_body("Done.\n\nFixes #4", 4) == "Done.\n\nFixes #4"
     assert post.pr_body("Done. See #40.", 4) == "Done. See #40.\n\nCloses #4"
     assert post.pr_body("", 4) == "Closes #4"
+
+
+# Labels
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
+
+class FakeLabelsGh:
+    """gh for the labels command. `on_issue`: the labels on the issue or pull request; `in_repo`: the labels
+    that exist in the repository."""
+
+    def __init__(self, on_issue=(), in_repo=()):
+        self.on_issue = list(on_issue)
+        self.in_repo = list(in_repo)
+        self.calls = []
+
+    def __call__(self, *args):
+        self.calls.append(list(args))
+        if args[:2] == ("label", "list"):
+            return json.dumps([{"name": name} for name in self.in_repo])
+        if args[1] == "view":
+            return json.dumps({"labels": [{"name": name} for name in self.on_issue]})
+        return ""
+
+
+def test_labels_adds_and_removes(monkeypatch):
+    fake = FakeLabelsGh(on_issue=["plan-ready", "bug"], in_repo=["needs-info", "plan-ready"])
+    monkeypatch.setattr(post, "gh", fake)
+    monkeypatch.setattr("sys.argv", ["post.py", "labels", "--issue", "4", "--add", "needs-info",
+                                     "--remove", "plan-ready", "spec"])
+    post.main()
+    # "spec" is not on the issue, so only "plan-ready" is removed.
+    assert fake.calls[-1] == ["issue", "edit", "4", "--add-label", "needs-info", "--remove-label", "plan-ready"]
+
+
+def test_a_missing_label_is_created_but_an_existing_one_is_not_changed(monkeypatch):
+    fake = FakeLabelsGh(in_repo=["spec"])
+    monkeypatch.setattr(post, "gh", fake)
+    monkeypatch.setattr("sys.argv", ["post.py", "labels", "--issue", "4", "--add", "spec", "plan-ready"])
+    post.main()
+    created = [call[2] for call in fake.calls if call[:2] == ["label", "create"]]
+    assert created == ["plan-ready"]
+    assert not any("--force" in call for call in fake.calls)
+
+
+def test_nothing_to_change_calls_no_edit(monkeypatch):
+    fake = FakeLabelsGh(on_issue=[])
+    monkeypatch.setattr(post, "gh", fake)
+    monkeypatch.setattr("sys.argv", ["post.py", "labels", "--pr", "9", "--remove", "ready-for-review"])
+    post.main()
+    assert fake.calls == [["pr", "view", "9", "--json", "labels"]]
+
+
+@pytest.mark.parametrize("option", ["--add", "--remove"])
+def test_unknown_labels_are_refused(monkeypatch, option):
+    fake = FakeLabelsGh()
+    monkeypatch.setattr(post, "gh", fake)
+    monkeypatch.setattr("sys.argv", ["post.py", "labels", "--issue", "4", option, "plan-redy"])
+    with pytest.raises(SystemExit):
+        post.main()
+    assert fake.calls == []  # stops before calling GitHub
+
+
+def test_labels_in_the_workflows_are_in_the_labels_table():
+    """Every label a workflow passes to post.py (--add, --remove, --label, --retry-label) is in LABELS."""
+    used = set()
+    for path in WORKFLOWS.glob("*.yml"):
+        text = path.read_text()
+        used |= set(re.findall(r"--(?:label|retry-label) ([a-z-]+)", text))
+        for names in re.findall(r"--(?:add|remove) ([a-z -]+)", text):
+            used |= {name for name in names.split() if not name.startswith("-")}
+    assert used, "found no labels: the test no longer reads the workflows correctly"
+    assert used <= set(post.LABELS), used - set(post.LABELS)
+
+
+# Failure notices
+
+def test_failure_links_the_run_and_says_how_to_retry(monkeypatch):
+    fake = FakePrGh()
+    monkeypatch.setattr(post, "gh", fake)
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setattr("sys.argv", ["post.py", "failure", "--pr", "9", "--what", "The reviewer agent failed",
+                                     "--retry-label", "ready-for-review"])
+    post.main()
+    call = fake.calls[-1]
+    assert call[:3] == ["pr", "comment", "9"]
+    assert call[-1] == ("The reviewer agent failed. Details: https://github.com/o/r/actions/runs/123\n\n"
+                        "To retry, remove the `ready-for-review` label and add it again.")
+
+
+def test_failure_without_retry(monkeypatch):
+    fake = FakePrGh()
+    monkeypatch.setattr(post, "gh", fake)
+    monkeypatch.setattr("sys.argv", ["post.py", "failure", "--issue", "4", "--what", "The spec planner agent failed"])
+    post.main()
+    assert fake.calls[-1][:3] == ["issue", "comment", "4"] and "To retry" not in fake.calls[-1][-1]
+
+
+# What the comment shows besides the result
+
+def test_comment_with_pushed_commit_info_and_pr_url(monkeypatch, samples, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "branch").write_text("agent/issue-4\n")
+    (out / "start_sha").write_text("1234567890abcdef\n")
+    (out / "head_sha").write_text("a1b2c3d4e5f6a7b8\n")
+    (out / "files").write_text("tests/test_export.py\ntests/test_two.py\n")
+    result = tmp_path / "r.json"
+    result.write_text(json.dumps(envelope(samples, "test_writer", "tests_written")))
+    fake = FakePrGh()
+    monkeypatch.setattr(post, "gh", fake)
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr("sys.argv", ["post.py", "comment", "--issue", "4", "--result", str(result),
+                                     "--pushed-commit-info", str(out), "--title", "## Tests written",
+                                     "--pr-url", "https://github.com/o/r/pull/7"])
+    post.main()
+    body = fake.calls[-1][-1]
+    assert "- **Branch:** [`agent/issue-4`](https://github.com/o/r/tree/agent/issue-4), " \
+           "commit [`a1b2c3d`](https://github.com/o/r/commit/a1b2c3d4e5f6a7b8)" in body
+    assert "- **Changes:** [1234567...a1b2c3d](https://github.com/o/r/compare/1234567890abcdef...a1b2c3d4e5f6a7b8)" in body
+    assert "  - `tests/test_export.py`\n  - `tests/test_two.py`" in body
+    assert "**Draft pull request:** https://github.com/o/r/pull/7" in body
+    assert body.index("## Tests written") < body.index("- **Branch:**") < body.index("#### Tests")
+
+
+def test_pull_request_creates_its_label_first(monkeypatch, samples, tmp_path):
+    fake = FakePrGh()
+    monkeypatch.setattr(post, "gh", fake)
+    monkeypatch.setattr("sys.argv", ["post.py", "pull-request", "--issue", "4", "--branch", "agent/issue-4",
+                                     "--result", str(developer_result(samples, tmp_path))])
+    post.main()
+    create_label = next(i for i, call in enumerate(fake.calls) if call[:2] == ["label", "create"])
+    create_pr = next(i for i, call in enumerate(fake.calls) if call[:2] == ["pr", "create"])
+    assert create_label < create_pr

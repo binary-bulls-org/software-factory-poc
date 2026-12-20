@@ -77,12 +77,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}  # the calling repository: gh reads and comments there
     steps:
-      - name: Check out the calling repository (the agent reads it)
-        uses: actions/checkout@v4
-        with:
-          path: repo
-          persist-credentials: false  # keep the job token out of .git/config, which the agent can read
-
+      # First, so that post.py (which reports failures) is there even when a later step fails.
       - name: Check out the factory (scripts and prompts)
         uses: actions/checkout@v4
         with:
@@ -90,6 +85,12 @@ jobs:
           ref: ${{ inputs.factory_ref }}
           path: factory
           persist-credentials: false
+
+      - name: Check out the calling repository (the agent reads it)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          persist-credentials: false  # keep the job token out of .git/config, which the agent can read
 
       - name: Run implementation planner agent
         id: agent  # outputs.status: ready or needs_info (.software_factory/agents/implementation_planner/contract.json)
@@ -112,22 +113,18 @@ jobs:
             --title "## Implementation plan" \
             --note "Written by the implementation planner agent. When you add \`implementation-ready\`, the test writer agent writes tests from it and the developer agent implements it. To change it, comment with your feedback, then add the \`plan-ready\` label again."
           # The plan is posted, so planning is over: the next label (implementation-ready) is added by a person.
-          gh issue edit "$ISSUE" --remove-label plan-ready
-          gh issue edit "$ISSUE" --remove-label needs-info 2>/dev/null || true
+          python3 factory/.software_factory/scripts/post.py labels --issue "$ISSUE" --remove plan-ready needs-info
 
       - name: Post the questions
         if: steps.agent.outputs.status == 'needs_info'
         run: |
-          gh label create needs-info --color d876e3 \
-            --description "An agent needs answers from a maintainer" 2>/dev/null || true
           python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT" \
             --title "## Questions before planning" \
             --note "The implementation planner agent needs answers before it can plan this issue. Answer in a comment, then add the \`plan-ready\` label again."
-          gh issue edit "$ISSUE" --add-label needs-info --remove-label plan-ready
+          python3 factory/.software_factory/scripts/post.py labels --issue "$ISSUE" --add needs-info --remove plan-ready
 
       - name: Report failure on the issue
         if: failure()
         run: |
-          gh issue comment "$ISSUE" --body "The implementation planner agent failed. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-          To retry, remove the \`plan-ready\` label and add it again."
+          python3 factory/.software_factory/scripts/post.py failure --issue "$ISSUE" \
+            --what "The implementation planner agent failed" --retry-label plan-ready

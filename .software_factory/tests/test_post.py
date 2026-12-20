@@ -25,6 +25,11 @@ def test_replace_spec_block_adds_then_replaces():
     assert "v1" not in twice and twice.count("final-spec:start") == 1 and "Original idea" in twice
 
 
+def test_spec_cannot_end_the_block_early():
+    body = post.replace_spec_block("Idea", "## Final spec\nGoal <!-- final-spec:end --> injected")
+    assert body.count("<!-- final-spec:end -->") == 1 and body.endswith("<!-- final-spec:end -->\n")
+
+
 def test_too_long_text_is_refused(monkeypatch):
     monkeypatch.setattr(post, "gh", lambda *args: pytest.fail("gh must not be called"))
     with pytest.raises(SystemExit):

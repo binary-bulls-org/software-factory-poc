@@ -38,11 +38,13 @@ SPEC_END = "<!-- final-spec:end -->"
 
 
 def fail(message: str) -> None:
+    """Stop with an error message (shown in the workflow log)."""
     print(f"post: {message}", file=sys.stderr)
     sys.exit(1)
 
 
 def gh(*args: str) -> str:
+    """Run a gh command and return what it printed; stop if it fails."""
     result = subprocess.run(["gh", *args], capture_output=True, text=True)
     if result.returncode != 0:
         fail(f"gh {args[0]} {args[1] if len(args) > 1 else ''} failed: {result.stderr.strip()}")
@@ -63,36 +65,48 @@ def gh_with_body(args: list[str], body: str) -> None:
 
 
 def comment_body(data: dict, title: str = "", note: str = "", before: str = "") -> str:
-    parts = [part.strip() for part in (title, f"_{note.strip()}_" if note.strip() else "", before, render.render(data))]
-    return handoff.embed("\n\n".join(part for part in parts if part), data)
+    """The comment: title, note (in italics), the Markdown from --before, the rendered result, and at the
+    end the hidden block with the result for the next agent."""
+    blocks = [title.strip()]
+    if note.strip():
+        blocks.append(f"_{note.strip()}_")
+    blocks.append(before.strip())
+    blocks.append(render.render(data))
+    markdown = render.join_blocks(blocks)
+    return handoff.embed(markdown, data)
 
 
 def replace_spec_block(body: str, spec_markdown: str) -> str:
     """The issue body with the specification block replaced (or added at the end)."""
     body = (body or "").replace("\r\n", "\n")
     body = re.sub(re.escape(SPEC_START) + r".*?" + re.escape(SPEC_END), "", body, flags=re.S).strip()
-    block = f"{SPEC_START}\n{spec_markdown.strip()}\n{SPEC_END}"
+    # The spec text comes from a model: it must not contain the markers, or it could end the block early.
+    spec_markdown = spec_markdown.replace(SPEC_START, "").replace(SPEC_END, "").strip()
+    block = f"{SPEC_START}\n{spec_markdown}\n{SPEC_END}"
     return f"{body}\n\n{block}\n".lstrip()
 
 
 def cmd_comment(args: argparse.Namespace) -> None:
+    """`post.py comment`: comment on the issue with the rendered result."""
     data = contract.load_result(args.result)
     before = Path(args.before).read_text(encoding="utf-8") if args.before else ""
     gh_with_body(["issue", "comment", str(args.issue)], comment_body(data, args.title, args.note, before))
 
 
 def cmd_review(args: argparse.Namespace) -> None:
+    """`post.py review`: post the rendered result as a review comment on the pull request."""
     data = contract.load_result(args.result)
     gh_with_body(["pr", "review", str(args.pr), "--comment"], comment_body(data))
 
 
 def cmd_set_spec_body(args: argparse.Namespace) -> None:
+    """`post.py set-spec-body`: put the final specification into the issue description."""
     issue = json.loads(gh("issue", "view", str(args.issue), "--json", "body,comments"))
     # Only the factory's own comments are read (see handoff.results), so nobody can plant a specification.
     data = handoff.latest_result(issue.get("comments") or [], "spec_planner", status="final")
     if data is None or not (data.get("result") or {}).get("spec"):
         fail("no final specification from the spec planner in the factory's comments")
-    new_body = replace_spec_block(issue.get("body") or "", render.render_spec(data["result"]["spec"]))
+    new_body = replace_spec_block(issue.get("body") or "", render.render_final_spec(data["result"]["spec"]))
     gh_with_body(["issue", "edit", str(args.issue)], new_body)
 
 
@@ -105,6 +119,7 @@ def pr_body(body: str, issue: int) -> str:
 
 
 def write_step_outputs(**values: str) -> None:
+    """Expose values to the workflow as step outputs (GITHUB_OUTPUT is set inside a workflow step)."""
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
         with open(path, "a", encoding="utf-8") as file:
@@ -112,6 +127,7 @@ def write_step_outputs(**values: str) -> None:
 
 
 def cmd_pull_request(args: argparse.Namespace) -> None:
+    """`post.py pull-request`: open the developer's draft pull request, or label the one that exists."""
     data = contract.load_result(args.result)
     result = data.get("result") or {}
     title = " ".join(str(result.get("pr_title") or "").split())
@@ -136,6 +152,7 @@ def cmd_pull_request(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    """Read the command line and run the chosen command."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
 

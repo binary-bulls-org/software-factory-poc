@@ -1,4 +1,4 @@
-name: ci
+name: checks
 
 # Checks the factory itself: the workflows (actionlint, with shellcheck for their scripts) and the Python
 # scripts and agent contracts (pytest, .software_factory/tests).

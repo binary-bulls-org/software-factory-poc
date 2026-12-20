@@ -107,6 +107,7 @@ jobs:
             --description "Starts the reviewer agent" 2>/dev/null || true
 
       - name: Run developer agent
+        id: agent  # outputs.status: done or stopped (.software_factory/schemas/developer.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: developer
@@ -114,13 +115,13 @@ jobs:
           docker_image: ${{ inputs.agent_image }}
           workspace: repo
           with_comments: "true"
-          output_file: ${{ runner.temp }}/agent_developer_output.md
+          output_file: ${{ runner.temp }}/agent_developer_result.json
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           hermes_model: ${{ inputs.hermes_model }}
 
       - name: Post summary
-        run: gh issue comment "$ISSUE" --body-file "$OUTPUT"
+        run: python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT"
 
       - name: Find the draft pull request for review
         id: draft

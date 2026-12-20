@@ -50,7 +50,7 @@ on:
         required: false
     outputs:
       final_spec:
-        description: "'true' when the reply contains the final specification (a '## Final spec' block)"
+        description: "'true' when the spec planner returned the final specification (status 'final')"
         value: ${{ jobs.plan.outputs.final_spec }}
 
 permissions:
@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
-      final_spec: ${{ steps.final.outputs.final_spec }}
+      final_spec: ${{ steps.agent.outputs.status == 'final' }}
     env:
       ISSUE: ${{ inputs.issue_number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -84,43 +84,22 @@ jobs:
           persist-credentials: false
 
       - name: Run spec planner agent
+        id: agent  # outputs.status: asking or final (.software_factory/schemas/spec_planner.json)
         uses: ./factory/.github/actions/run_agent
         with:
           agent: spec_planner
           issue_number: ${{ inputs.issue_number }}
           docker_image: ${{ inputs.agent_image }}
           with_comments: "true"
-          output_file: ${{ runner.temp }}/agent_spec_planner_output.md
+          output_file: ${{ runner.temp }}/agent_spec_planner_result.json
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           openrouter_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           hermes_model: ${{ inputs.hermes_model }}
 
-      - name: Remove tool noise from the reply
-        # Hermes appends a "File-mutation verifier" warning (and a bullet per failed edit) when the model
-        # tried to write a file. It is about the agent's tools, not part of the conversation.
-        run: |
-          python3 - <<'PY'
-          import os, re
-          path = os.environ["OUTPUT"]
-          text = open(path, encoding="utf-8").read()
-          text = re.sub(r"\n*\u26a0\ufe0f? *File-mutation verifier:.*?(?=\n\n[^ \u2022]|\Z)", "", text, flags=re.S)
-          text = text.rstrip() + "\n"
-          if not text.strip():
-              raise SystemExit("agent reply is empty after removing tool noise")
-          open(path, "w", encoding="utf-8").write(text)
-          PY
-
+      # The reply, the spec so far or the final spec, rendered from the result, with the result hidden in the
+      # comment for the next step (on_spec_conversation.yml copies the final spec from it).
       - name: Post reply
-        run: gh issue comment "$ISSUE" --body-file "$OUTPUT"
-
-      - name: Detect the final specification
-        id: final
-        run: |
-          if grep -q '^## Final spec' "$OUTPUT"; then
-            echo "final_spec=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "final_spec=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: python3 factory/.software_factory/scripts/post.py comment --issue "$ISSUE" --result "$OUTPUT"
 
       - name: Report failure on the issue
         if: failure()
